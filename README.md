@@ -55,6 +55,8 @@ docker compose up -d --build
 
 ## 自动化和日历助手
 
+按使用场景上手：[HTTP API 实操](./docs/http-api-guide.md) · [JSON CLI 实操](./docs/cli-guide.md) · [接入 AstrBot 与班表识别插件](./docs/astrbot.md) · [完整操作索引](./docs/operation-index.md)
+
 从 `/api/v1/openapi.json` 可获取公开 HTTP 契约。JSON CLI 与 MCP 使用同一组日历命令，支持班表预览、按来源更新和按批次撤销。网页可给自动化签发单本或本人所有日历的限权令牌。
 
 实例共用模型默认使用 DeepSeek 的 `deepseek-flash`，支持自定义兼容地址和模型名。部署者在后台设置模型连接和密钥，并逐人授权。普通日历操作和结构化导入不需要模型密钥。[CLI、MCP、DeepSeek 配置和调用示例](./docs/automation.md)

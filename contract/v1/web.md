@@ -1,5 +1,7 @@
 # TimePin 服务端 HTTP 契约 v1
 
+首次接入可跟随[HTTP 实操教程](../../docs/http-api-guide.md)。`GET /api/v1/changes` 与 `GET /api/v1/ai/tools` 均要求个人登录会话。机器人查询授权日历的事件使用 `POST /api/v1/commands`，按窗口传 `event.query`。
+
 匿名 `GET /api/v1/instance` 可带 32 个十六进制字符的 `challenge`。服务端追加 64 个十六进制字符的 `proof`，便于确认不同地址指向同一实例。非法校验码返回 400。省略参数时沿用旧响应。校验只用于地址比较，成员调用仍需独立的会话或令牌。
 
 实例可通过 `TIMEPIN_CONSOLE_LAN` 将后台限于局域网。访问 `/admin` 或 `/api/v1/admin` 下的资源时，服务端先检查连接的本地地址和对端地址，再认证后台账号。被网络策略拒绝时统一返回 HTTP 403 及 JSON 的 `error` 字段。个人登录、账号恢复、日历查询与同步、成员下载安卓版本沿用各自的账号和权限契约。

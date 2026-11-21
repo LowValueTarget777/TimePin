@@ -1190,6 +1190,7 @@
       "get": {
         "operationId": "changes",
         "summary": "获取当前账号可见日历的变更摘要",
+        "security": [{"session": []}],
         "parameters": [],
         "responses": {
           "200": {
@@ -1246,6 +1247,7 @@
       "get": {
         "operationId": "ai.tools",
         "summary": "读取所选日历授权的个人模型工具",
+        "security": [{"session": []}],
         "parameters": [
           {
             "name": "calendarId",

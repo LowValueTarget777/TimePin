@@ -1,5 +1,9 @@
 # 自动化、MCP 与实例共用模型
 
+第一次接入可以从[HTTP 请求教程](./http-api-guide.md)或[命令行教程](./cli-guide.md)开始。已有班表识别插件见[AstrBot 接入教程](./astrbot.md)，查找命令、身份与必填参数见[完整操作索引](./operation-index.md)。
+
+回归测试可运行 `python scripts/verify_api_cli.py`。脚本构建服务和 CLI，启动两套临时 SQLite 实例，分别通过 CLI 和 stdio MCP 核对契约目录、真实请求与回执。传 `--apk 路径` 可测实际安装包上传、下载和撤回，缺省用测试 ZIP 走分发协议。测试结束会回收实例和临时数据。
+
 按实际操作查阅内置助手、外部 MCP 和安卓设备接口的覆盖范围，见[自动化能力审查](./automation-coverage.md)。
 
 ## 助手操作范围
