@@ -10,7 +10,7 @@ data class ActionConfirmation(val scope: String, val personal: Boolean, val orig
 /** Account proposals execute on the instance; device proposals always execute on the phone. */
 class ActionAssistant(private val ctx: Context, private val db: Store) {
     private val device = DeviceCommands(ctx)
-    private val phoneOps = listOf("widgets.update", "sync.run", "sync.resolve", "background.update")
+    private val phoneOps = listOf("widgets.update", "sync.run", "sync.resolve", "background.update", "updates.skip")
     private val accountOps = setOf("calendar.create", "group.create", "invite.accept")
     private val invitation = Regex("(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])")
 
@@ -41,7 +41,7 @@ class ActionAssistant(private val ctx: Context, private val db: Store) {
             "device" -> obj("calendars" to JSONArray(selectedBooks(ids).map {
                 device.syncStatus(db,it)
             }), "widgets" to JSONArray(widgets(ids))).apply {
-                put("background", Backdrops.read(ctx).detail())
+                put("background", Backdrops.detail(ctx,0).put("supportsWidgetEventBackground",true))
             }
             else -> error("未知的对话范围")
         }
@@ -96,14 +96,21 @@ class ActionAssistant(private val ctx: Context, private val db: Store) {
             } else when (op) {
                 "background.update" -> {
                     val target = if (args.has("widgetId")) "组件 " + args.getInt("widgetId") else "雾光主题"
-                    val style = when (args.getString("mode")) {
+                    val style = when (args.optString("mode")) {
                         "solid" -> "纯色 " + args.optString("color","（上次选择）")
                         "photo" -> "已选图片"
                         "follow" -> "跟随应用背景"
+                        "system" -> "跟随系统"
+                        "glass" -> "透明玻璃"
                         else -> "雾光"
                     }
-                    "将${target}的背景设为${style}？"
+                    listOfNotNull(if (args.has("theme")) "应用主题改为" + when (args.getString("theme")) {
+                        "system" -> "跟随系统"; "dark" -> "深色"; "light" -> "浅色"; "glass" -> "透明玻璃"; else -> "雾光"
+                    } else null, if (args.has("mode")) "${target}的背景改为${style}" else null,
+                        if (args.has("eventBackground")) target + (if (args.getBoolean("eventBackground")) "开启" else "关闭") + "事件彩色背景" else null
+                    ).joinToString("，") + "？"
                 }
+                "updates.skip" -> "在这台手机跳过构建 " + args.getLong("versionCode") + " 的自动更新提示？"
                 "widgets.update" -> {
                     val kind = Widgets.installed(ctx)[args.getInt("widgetId")]
                     val names = args.getJSONArray("calendarIds").strings().map { db.rows().book(it)!!.name }
@@ -125,10 +132,15 @@ class ActionAssistant(private val ctx: Context, private val db: Store) {
             require(args.getJSONArray("calendarIds").strings().all(binding.selected::contains) &&
                 widgets(binding.selected).any { it.getInt("widgetId") == args.getInt("widgetId") }) { "组件或日历超出当前选区" }
         } else if (op == "background.update") {
+            require(args.has("mode") || args.has("theme") || args.has("eventBackground")) { "请选择外观选项" }
+            require(!args.has("eventBackground") || args.has("widgetId")) { "请选择桌面组件" }
+            require(!args.has("widgetId") || !args.has("theme")) { "组件请使用背景选项" }
             if (args.has("widgetId")) require(widgets(binding.selected).any {
                 it.getInt("widgetId") == args.getInt("widgetId")
             }) { "组件超出当前选区" }
-            else require(args.getString("mode") != "follow") { "仅组件可跟随应用背景" }
+            else require(args.optString("mode") !in setOf("follow","system","glass")) { "这个背景仅适用于组件" }
+        } else if (op == "updates.skip") {
+            require(binding.user.isNotEmpty()) { "请先登录实例" }
         } else require(args.getString("calendarId") in binding.selected) { "日历超出当前选区" }
         return args
     }

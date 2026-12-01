@@ -8,6 +8,7 @@ import org.json.JSONObject
 
 class Sync(private val ctx: Context, private val db: Store, private val a: Account) {
     private val sql = db.rows()
+    private var supportsAdditionOrder = false
 
     private fun owned(b: Book) = b.origin == a.origin && b.user == a.user
 
@@ -34,7 +35,7 @@ class Sync(private val ctx: Context, private val db: Store, private val a: Accou
         val records = JSONArray()
         for (row in sql.live(id)) {
             val r = JSONObject(row.json)
-            records.put(obj("id" to row.id, "event" to r.getJSONObject("event"),
+            records.put(obj("id" to row.id, "addedAt" to r.getLong("addedAt"), "event" to r.getJSONObject("event"),
                 "version" to r.getLong("version"), "sourceVersion" to row.source.coerceAtLeast(0)))
         }
         val payload = obj("op" to "calendar.publish", "operationId" to uid(), "target" to id,
@@ -89,6 +90,7 @@ class Sync(private val ctx: Context, private val db: Store, private val a: Accou
                     }
                     throw e
                 }
+            supportsAdditionOrder = page.optString("eventOrder") == "addedAt"
             if (page.getString("status") == "revoked") {
                 forget(id, "revoked")
                 return true
@@ -131,7 +133,23 @@ class Sync(private val ctx: Context, private val db: Store, private val a: Accou
             val reply =
                 try {
                     val book = requireNotNull(sql.book(id))
-                    a.api("commands", JSONObject(op.command).put("calendarId", book.serverId))
+                    val command = JSONObject(op.command)
+                    if (!supportsAdditionOrder && command.has("addedAt")) {
+                        command.remove("addedAt")
+                        // Persist the legacy wire form so a lost reply can be replayed after a server upgrade.
+                        db.atomic { sql.update(op.copy(command = command.toString())) }
+                    }
+                    command.put("calendarId", book.serverId)
+                    if (command.optString("op") in setOf("event.split","event.copy")) {
+                        try { a.api("workspace",command).put("code","ok") }
+                        catch(e:HttpFailure) {
+                            when(e.status) {
+                                400,404,409 -> result("conflict")
+                                403 -> result("forbidden")
+                                else -> throw e
+                            }
+                        }
+                    } else a.api("commands", command)
                 } catch (e: HttpFailure) {
                     if (e.status == 403) {
                         forget(id, "revoked")
@@ -158,7 +176,7 @@ class Sync(private val ctx: Context, private val db: Store, private val a: Accou
             db.atomic {
                 sql.detach(op.seq)
                 sql.dequeue(op.seq)
-                reply.optJSONObject("record")?.let {
+                (listOfNotNull(reply.optJSONObject("record"),reply.optJSONObject("following")) + reply.array("items").objects()).forEach {
                     val eid = it.getString("id")
                     if (!sql.hasLocalOverlay(id, eid)) db.saveRecord(id, it, sql.entry(id, eid)?.source ?: 0)
                 }
@@ -174,10 +192,21 @@ class Sync(private val ctx: Context, private val db: Store, private val a: Accou
             if (b.role == "none") return false
             try {
                 if (b.publication.isNotEmpty()) {
-                    a.api("manage", JSONObject(b.publication))
+                    val snapshot = JSONObject(b.publication)
+                    val records = snapshot.getJSONArray("records").objects()
+                    if (records.any { it.has("addedAt") } && a.api("instance").optString("eventOrder") != "addedAt") {
+                        snapshot.put("records", JSONArray(records.sortedBy { it.optLong("addedAt") }))
+                        records.forEach { it.remove("addedAt") }
+                        db.atomic { sql.save(sql.book(id)!!.copy(publication = snapshot.toString())) }
+                    }
+                    a.api("manage", snapshot)
                     db.atomic { sql.save(sql.book(id)!!.copy(publication = "")) }
                 }
                 val changed = pull(id)
+                val current = sql.book(id)
+                if (current != null && owned(current) && current.role != "none") {
+                    publishPlannerMaterials(ctx, db, a, current)
+                }
                 val sent = sql.book(id)?.role != "none" && push(id)
                 val pulled = sent && sql.book(id)?.role != "none" && pull(id)
                 if (changed || sent || pulled) Widgets.refresh(ctx, setOf(id))
@@ -254,6 +283,7 @@ class Sync(private val ctx: Context, private val db: Store, private val a: Accou
 
     private fun discover(state: JSONObject): Set<String> {
         require(state.getJSONObject("user").getString("id") == a.user)
+        state.optJSONObject("notification")?.let { Reminders.acceptOptions(ctx,a,it) }
         val calendars = state.getJSONArray("calendars").objects()
         val books = sql.books()
         val available = calendars.map { it.getString("id") }.toSet()
@@ -295,7 +325,7 @@ class Sync(private val ctx: Context, private val db: Store, private val a: Accou
         val refresh = force || revision == null || observedAccount != a || observedRevision != revision
         val state = if (refresh) a.api("state") else null
         val hidden = if (state != null) discover(state) else webHidden
-        val pending = sql.pendingBooks().toSet()
+        val pending = sql.pendingBooks().toSet() + sql.materialBooks()
         var changed = false
         var failure: Exception? = null
         for (b in sql.books()) {
@@ -313,8 +343,10 @@ class Sync(private val ctx: Context, private val db: Store, private val a: Accou
                 failure = e
             }
         }
-        if (changed) notifyViews()
-        if (state != null && AccountProfiles.sync(ctx, a, state)) notifyViews()
+        val profileChanged = state != null && AccountProfiles.sync(ctx, a, state)
+        if (changed || profileChanged) {
+            notifyViews()
+        }
         failure?.let { throw it }
         observedRevision = revision
         observedAccount = a

@@ -29,9 +29,9 @@ func buildActionSet(scope string) (*actionSet, error) {
 	switch scope {
 	case "account":
 		names = accountActions
-	case "device", "device-background":
+	case "device", "device-background", "device-theme", "device-event-background":
 		names = phoneActions
-		if scope == "device-background" {
+		if scope != "device" {
 			names = append(slices.Clone(phoneActions), "background.update")
 		}
 		if err := json.Unmarshal(contract.DeviceSchema, &device); err != nil {
@@ -61,6 +61,21 @@ func buildActionSet(scope string) (*actionSet, error) {
 			}
 		}
 		parameters := map[string]any{"type": "object", "properties": props, "required": required, "additionalProperties": false}
+		if name == "background.update" {
+			if scope == "device-event-background" {
+				parameters["anyOf"] = shape["anyOf"]
+				parameters["dependentRequired"] = shape["dependentRequired"]
+			} else {
+				delete(props, "eventBackground")
+				if scope == "device-theme" {
+					parameters["anyOf"] = []any{map[string]any{"required": []any{"mode"}}, map[string]any{"required": []any{"theme"}}}
+				} else {
+					delete(props, "theme")
+					props["mode"] = map[string]any{"enum": []any{"follow", "frost", "solid", "photo"}}
+					parameters["required"] = []any{"mode"}
+				}
+			}
+		}
 		uri := "urn:timepin:action:" + name
 		if err := compiler.AddResource(uri, parameters); err != nil {
 			return nil, err
@@ -79,6 +94,9 @@ func buildActionSet(scope string) (*actionSet, error) {
 var accountSet = sync.OnceValues(func() (*actionSet, error) { return buildActionSet("account") })
 var deviceSet = sync.OnceValues(func() (*actionSet, error) { return buildActionSet("device") })
 var backdropSet = sync.OnceValues(func() (*actionSet, error) { return buildActionSet("device-background") })
+
+var themeSet = sync.OnceValues(func() (*actionSet, error) { return buildActionSet("device-theme") })
+var eventBackgroundSet = sync.OnceValues(func() (*actionSet, error) { return buildActionSet("device-event-background") })
 
 func actionTools(scope string) (*actionSet, error) {
 	switch scope {
@@ -123,7 +141,19 @@ func (a *App) actionTurn(r *http.Request, stream *chatStream) (any, error) {
 	}
 	set, err := actionTools(in.Scope)
 	if in.Scope == "device" && in.Context["background"] != nil {
-		set, err = backdropSet()
+		var bg struct {
+			Theme                         string `json:"theme"`
+			SupportsWidgetEventBackground bool   `json:"supportsWidgetEventBackground"`
+		}
+		if json.Unmarshal(in.Context["background"], &bg) == nil && bg.Theme != "" {
+			if bg.SupportsWidgetEventBackground {
+				set, err = eventBackgroundSet()
+			} else {
+				set, err = themeSet()
+			}
+		} else {
+			set, err = backdropSet()
+		}
 	}
 	if err != nil {
 		return nil, err

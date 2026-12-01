@@ -35,8 +35,15 @@ async (tab) => {
     await role("丁香").click(); await role("取消").click(); await edit();
     check(await color.inputValue() === selected, "取消保留原色");
     await color.fill("#oops"); check(await role("保存外观").isDisabled(), "无效色禁止保存");
-    await role("冰蓝").click();
-    for (const [value, expected] of [["dark","dark"],["light","light"],["system","dark"]]) {
+    await role("丁香").click(); await save();
+    const panelColor = () => page.locator(".preference-rows").first().evaluate(n => getComputedStyle(n).backgroundImage);
+    const lilacPanel = await panelColor();
+    await edit(); await role("薄荷").click(); await save();
+    check(await panelColor() !== lilacPanel, "卡片随主题换色");
+    await edit(); await role("深海").click(); await save();
+    check(await scheme() === "dark", "深色雾光的文字和控件切换为深色配色");
+    await edit();
+    for (const [value, expected] of [["glass","dark"],["dark","dark"],["light","light"],["system","dark"]]) {
       await theme.selectOption(value);
       await save();
       await page.waitForFunction(wanted => getComputedStyle(document.documentElement).colorScheme === wanted, expected);
@@ -73,6 +80,6 @@ async (tab) => {
       return mod.getAppearance();
     });
     check(output.color === "#AABBDD" && !output.hasPhoto && (await role(/主题与背景/).innerText()).includes("#AABBDD"), "本机自动化更新和界面一致");
-    return "通过：冰蓝默认、拖动、自定义色、取消、校验、深浅及跟随系统、图片、窄屏、账号隔离";
+    return "通过：雾光整套换色、透明玻璃、冰蓝默认、拖动、自定义色、取消、深浅及跟随系统、图片、窄屏、账号隔离";
   } finally { await context.close(); }
 }

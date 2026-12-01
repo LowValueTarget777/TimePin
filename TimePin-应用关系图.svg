@@ -9,7 +9,7 @@
 <text x="53" y="179" font-size="15" fill="#203c38" font-weight="400">日历、系统导入、组件配置与设备助手</text>
 <rect x="821" y="124" width="343" height="72" rx="15" fill="#e2eaf3"/>
 <text x="837" y="154" font-size="20" fill="#334f70" font-weight="650">手机 Room 数据库</text>
-<text x="837" y="179" font-size="15" fill="#203c38" font-weight="400">日历、离线操作和组件选择</text>
+<text x="837" y="179" font-size="15" fill="#203c38" font-weight="400">日程、备忘、待提交操作及组件选择</text>
 <text x="391" y="153" font-size="16" fill="#203c38" font-weight="400">本机读写 · 无需登录</text>
 <path d="M382 171H799" fill="none" stroke="#51867d" stroke-width="2" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
 <rect x="36" y="213" width="328" height="72" rx="15" fill="#e4eee6"/>
@@ -22,7 +22,7 @@
 <path d="M382 260H799" fill="none" stroke="#51867d" stroke-width="2" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
 <rect x="36" y="302" width="328" height="72" rx="15" fill="#e4eee6"/>
 <text x="53" y="332" font-size="20" fill="#194d42" font-weight="650">个人 Web 日历</text>
-<text x="53" y="357" font-size="15" fill="#203c38" font-weight="400">日历对话与账号管理对话</text>
+<text x="53" y="357" font-size="15" fill="#203c38" font-weight="400">时间轴、讨论附件、动态与日历助手</text>
 <rect x="821" y="302" width="343" height="72" rx="15" fill="#e2eaf3"/>
 <text x="837" y="332" font-size="20" fill="#334f70" font-weight="650">NAS 日历服务器</text>
 <text x="837" y="357" font-size="15" fill="#203c38" font-weight="400">个人日历与团组日历的业务 API</text>
@@ -42,7 +42,7 @@
 <rect x="821" y="480" width="343" height="72" rx="15" fill="#e2eaf3"/>
 <text x="837" y="510" font-size="20" fill="#334f70" font-weight="650">同一日历服务 API</text>
 <text x="837" y="535" font-size="15" fill="#203c38" font-weight="400">校验身份、操作编号及事件版本</text>
-<text x="391" y="509" font-size="16" fill="#203c38" font-weight="400">查询、批量导入和撤销</text>
+<text x="391" y="509" font-size="16" fill="#203c38" font-weight="400">搜索、共享协作、批量导入和撤销</text>
 <path d="M382 527H799" fill="none" stroke="#51867d" stroke-width="2" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
 <rect x="36" y="569" width="328" height="72" rx="15" fill="#e4eee6"/>
 <text x="53" y="599" font-size="20" fill="#194d42" font-weight="650">实例管理员</text>

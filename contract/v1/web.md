@@ -26,7 +26,7 @@ Web、安卓和具有个人会话的 JSON CLI、MCP 可操作本人资料。日�
 | 方法与相对路径 | 输入 | 成功结果 |
 |---|---|---|
 | GET `state` | 当前会话 | 登录后返回 `user{id,name}`、`calendars[{id,name,color,ownerKind,ownerId,role,visible}]`、`groups[{id,name,role}]`。匿名返回 `user:null, firstAccount, canRegister`。持邀请的新用户也可注册 |
-| POST `register` | `name,password`，可选 `invite` | 返回 `{id,name}` 并登录；个人日历、账号、邀请授权和会话一起提交。密码至少 10 个字符、至多 256 字节 |
+| POST `register` | `name,password`，可选 `invite` | 返回 `{id,name}` 并登录。账号、个人日历、实例 AI 成员授权、邀请授权和会话按同一事务提交。密码至少 10 个字符、至多 256 字节 |
 | POST `login` | `name,password` | 返回 `{id,name}` 并设置 30 天会话 Cookie |
 | POST `logout` | `{}` | 撤销本会话，返回 `{ok:true}` |
 | POST `password` | `old,new` | 检查原密码，撤销该账号所有旧会话，给当前客户端签发新会话，返回 `{ok:true}` |
@@ -125,7 +125,7 @@ Web 助手默认勾选账号可访问的全部日历，包括在月历上隐藏�
 
 偏好以用户 ID 分隔在本机浏览器存储。图片在浏览器内缩至长边 1280 像素并编码为 JPEG。登录前及匿名分享采用默认外观，后台延续其独立的系统配色。账号月历的日期、周数和字号仍由 `display.detail/update` 管理。
 
-浏览器自动化可在已登录的日历页导入同源模块 `/appearance.js`。`getAppearance()` 返回 `{theme, mode, color, hasPhoto}`。`updateAppearance({theme, mode, color})` 支持部分更新并返回保存后的同结构结果。主题接受 `frost/light/dark/system`，背景接受 `solid/frost/photo`，选 `photo` 将复用当前账号已在本机选定的图片。新图片通过外观编辑器的文件输入选择。
+浏览器自动化可在已登录的日历页导入同源模块 `/appearance.js`。`getAppearance()` 返回 `{theme, mode, color, hasPhoto}`。`updateAppearance({theme, mode, color})` 支持部分更新并返回保存后的同结构结果。主题接受 `frost/glass/light/dark/system`，背景接受 `solid/frost/photo`，选 `photo` 将复用当前账号已在本机选定的图片。新图片通过外观编辑器的文件输入选择。
 
 ## 账号与设备助手接口
 
@@ -141,7 +141,7 @@ Web 助手默认勾选账号可访问的全部日历，包括在月历上隐藏�
 
 ## 安卓版本与关于
 
-安卓更新按包名隔离。日常版为 `org.timepin.app`，自签名社区版为 `org.timepin.app.community`，预览版和 QA 分别为 `org.timepin.app.glass`、`org.timepin.app.qa`。管理员上传带版本描述的 APK；成员调用 `GET /api/v1/releases/{package}/latest` 获取该渠道最新版本，经 `GET /api/v1/releases/{package}/{code}/apk` 下载。已支持的空渠道返回 `{"release":null}`，未知渠道返回 404。手机安装前须校验本机签名。
+安卓更新按包名隔离。日常版为 `org.timepin.app`，自签名社区版为 `org.timepin.app.community`，预览版和 QA 分别为 `org.timepin.app.glass`、`org.timepin.app.qa`。管理员上传带版本描述的 APK；成员调用 `GET /api/v1/releases/{package}/latest` 获取该渠道最新版本，经 `GET /api/v1/releases/{package}/{code}/apk` 下载。响应中的 `release.notes` 是该构建实际发布的多行纯文本。发布时优先使用管理员填写的非空说明，省略或留空时读取 `assets/timepin-release-notes.txt`（最多 4096 UTF-8 字节），旧包没有说明则返回空串。已支持的空渠道返回 `{"release":null}`，未知渠道返回 404。手机安装前须校验本机签名。
 
 版本号与作者通过 `GET /api/v1/instance` 的 `version` 和 `author` 返回。后台使用独立会话向 `POST /api/v1/admin/releases` 提交 multipart/form-data 的 `apk` 文件（最多 64 MiB）与可选的 `notes`（4096 UTF-8 字节）。`GET /api/v1/admin/releases?offset=0` 分页列出版本及发布状态。包名与构建号组成发布操作标识，同包同说明重试返回已有记录，冲突返回 409。撤回用 `POST /api/v1/admin/releases/{package}/{code}/withdraw` 提交空 JSON 对象；撤回操作可重试。后续修订须使用新构建号。
 
@@ -161,3 +161,31 @@ Web 助手默认勾选账号可访问的全部日历，包括在月历上隐藏�
 | `instance.accountRename` | `target` 为用户编号、`name` 为新登录名 | 返回 `ok`。原成员编号、日历、团组及个人会话继续有效。 |
 | `instance.accountPassword` | `target`、`password` | 返回 `ok`。事务内撤销该成员的会话、接口令牌及恢复码。相同操作重试返回原回执。 |
 | `instance.directory` | `section=calendarOwners`；或 `section=calendars`、`subjectKind=user/group`、`target` | 返回最多 25 条 `items` 及 `more`。归属目录给出 `id/name/kind/calendars`，仅统计实际拥有的日历。普通日历搜索沿用原契约。 |
+
+月历日期格、当天详情、日程列表及只读分享共用事件契约的 `addedAt` 排序。叠加显示多本日历时也按添加顺序合并。
+
+设备助手从安卓对话上下文里的 `background.supportsWidgetEventBackground` 识别组件事件背景功能。支持的手机可确认 `background.update` 提案，设置指定 `widgetId` 的布尔字段 `eventBackground`。写入、回读和组件重绘均在手机执行。
+
+## 日历成员协作
+
+登录成员和日历令牌调用 `POST /api/v1/workspace`。每次传一个 `calendarId`，跨日历检索对各本获选日历分别发起请求。写入另传唯一 `operationId`，重试沿用原值。操作前读取当前成员授权和令牌范围。版本冲突返回 HTTP 409，权限不足返回 403。Web 对话框可附加 `X-TimePin-User` 请求头，将打开时的成员编号与服务端当前身份核对；两者不符时返回 409。公开分享只返回月历发生实例。
+
+| 操作 | 输入 | 回执和权限 |
+|---|---|---|
+| `activity.list` | 可选 `before` | 最近 14 天的成员动态，含 `seq,kind,actorId,actorName,eventId,title,before,after,at`。事件修改带前后标题与起止时间，`at` 是 Unix 秒。|
+| `event.search` | 可选 `text,labelId,participantId,before` | 分页返回匹配的存活事件完整记录。`text` 为标题、备注、网址或地点的子串，条件取交集。省略条件列出最近添加的模板。 |
+| `event.copy` | `eventId,baseVersion,dates` | 投稿及以上可将一个单次事件复制到 1～30 个不同日期。沿用原时区的起止钟点和跨日天数，时间不存在则整批回滚。返回 `items` 中的新记录。 |
+| `event.attend` | `eventId,baseVersion,joined` | 当前成员自行加入或退出，返回 `record`。普通成员可回应。令牌需要至少投稿额度。 |
+| `thread.list` / `thread.post` | `eventId`，列表可传 `before`，写入可传 `text,name,mime,data` | 分页返回讨论文字、作者、时间与附件元数据。成员可发言，令牌发言需要至少投稿额度。附件每个最多 4 MiB，每本日历附件总量为 256 MiB。图片、PDF、表格等文件使用相同渠道，二进制以标准 Base64 放在 `data`。 |
+| `thread.delete` | `eventId,id,operationId` | 作者或日历管理者可删除讨论及随附文件，同事务释放存储配额，后续下载返回 404。接收日历令牌时同时核对令牌角色。 |
+| `attachment.get` | `eventId,id` | 在当前事件和日历重新校验授权后，按需返回 `{name,mime,data}`。附件随数据库备份。 |
+| `label.list` / `label.save` / `label.delete` | 写入带 `id,baseVersion`，保存另传 `name,color` | 编辑者和管理者维护日历标签。新标签可省略 `id`，`baseVersion` 为 0。被存活事件引用时返回 409。 |
+| `memo.list` / `memo.save` / `memo.delete` | 写入带 `id,baseVersion`，保存传 `title` 和可选 `notes` | 日历成员可读。投稿者可新建和管理自己的备忘，编辑者及管理者可管理全部。新备忘可省略 `id`。 |
+| `memo.schedule` | `id,baseVersion,span` | 将备忘转为带日期的事件并移出备忘列表，在同一事务中提交。返回 `record`。 |
+| `notification.detail` / `notification.save` | 个人会话，省略 `calendarId`，保存传 `participantsOnly,digestTime` | `digestTime` 为本地时间 HH:MM 或表示关闭的空串，偏好随成员 `state.notification` 同步。 |
+
+列表每页最多 50 项，按加入顺序从新到旧。使用响应中的 `more` 和 `nextBefore` 翻页，在下一次相同筛选的请求中传 `before`。删除的标签和备忘编号保留作删除标记，同号重建返回 409。跨日历排序由呈现端合并。动态自升级后第一次发生写入时开始积累。提醒由具备通知能力的客户端按设备时区递送。
+
+`event.split` 处理重复日程的「本次及以后」。传 `calendarId,eventId,operationId,baseVersion,on`，其中 `on` 是原规则的发生日，即使该次已改期也使用原日期。修改后段传完整 `event`，取消后段传 `cancel:true`，两者选其一。可用 `followingId` 指定独立后段编号以便离线后继续编辑。修改首个发生日时沿用原编号，否则旧段截止于 `on` 前一天，新段起止与截止日取自提交内容。更早和更晚的例外分别留在对应一段，以相同的原日期标识；新规则无法容纳既有后续例外时整项返回 409。回执包括 `record` 和可选的 `following`。该操作要求具备编辑原系列的权限。
+
+为支持断网复制后继续编辑，`event.copy` 的新编号为 `copy-` 加 SHA-256 前 20 字节的小写十六进制。摘要输入按顺序将日历编号、服务器成员编号、操作编号和目标日期的 UTF-8 字节以单个 NUL 分隔。源事件版本过期、目标日没有对应墙上时刻或任何一项无效时整批回滚。

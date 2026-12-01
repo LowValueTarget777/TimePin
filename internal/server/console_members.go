@@ -20,6 +20,10 @@ func createMember(tx *sql.Tx, name string, salt, hash []byte) (viewer, error) {
 		return viewer{}, problem{409, "该账号名已被使用"}
 	}
 	_, err = tx.Exec("INSERT INTO calendars VALUES(?,'个人日历','#317C72',?,NULL)", id("c"), member.ID)
+	if err != nil {
+		return viewer{}, err
+	}
+	_, err = tx.Exec("INSERT INTO ai_members(user_id) VALUES(?)", member.ID)
 	return member, err
 }
 

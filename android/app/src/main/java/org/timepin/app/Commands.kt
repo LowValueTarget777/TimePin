@@ -56,6 +56,12 @@ class Commands(private val db: Store) {
                             else -> JSONObject(it.reply)
                         }
                     }
+                val addedAt = when (op) {
+                    "event.create" -> c.optLong("addedAt").takeIf { it > 0 } ?: Store.reserveAdditions(1)
+                    "import.commit" -> c.optLong("addedAt").takeIf { it > 0 }
+                        ?: Store.reserveAdditions(c.getJSONObject("batch").getJSONArray("rows").length())
+                    else -> 0L
+                }
                 val owners = mutableSetOf<String>()
                 val changed = mutableListOf<String>()
                 val out =
@@ -82,8 +88,11 @@ class Commands(private val db: Store) {
                                                 "id" to id,
                                                 "calendarId" to book.id,
                                                 "creatorId" to actor,
+                                                "addedAt" to addedAt,
                                             )
-                                    c.optJSONObject("event")?.let { r.put("event", normalize(it)) }
+                                    c.optJSONObject("event")?.let { incoming ->
+                                        r.put("event", normalize(preservePlannerDetails(incoming, rec?.optJSONObject("event"))))
+                                    }
                                     r.put("version", r.optLong("version") + 1)
                                         .put("deleted", op == "event.delete")
                                     db.saveRecord(book.id, r, old?.source ?: 0)
@@ -162,9 +171,9 @@ class Commands(private val db: Store) {
                                                     external,
                                                 ))
                                             .take(32)
-                                val event = normalize(item.getJSONObject("event"))
                                 val old = sql.entry(book.id, id)
                                 val r = old?.let { JSONObject(it.json) }
+                                val event = normalize(preservePlannerDetails(item.getJSONObject("event"), r?.optJSONObject("event")))
                                 val before = r?.optLong("version") ?: 0
                                 val accept = item.optBoolean("acceptCurrent")
                                 require(
@@ -205,6 +214,7 @@ class Commands(private val db: Store) {
                                             "id" to id,
                                             "calendarId" to book.id,
                                             "creatorId" to creator,
+                                            "addedAt" to (r?.getLong("addedAt") ?: (addedAt + i)),
                                             "version" to version,
                                             "deleted" to false,
                                             "event" to event,
@@ -250,6 +260,7 @@ class Commands(private val db: Store) {
                     if (enqueue && book.origin.isNotEmpty()) {
                         // Freeze previewed versions so late remote edits remain conflicts.
                         val send = c.copyJson()
+                        if (addedAt > 0) send.put("addedAt", addedAt)
                         if (op == "import.commit")
                             for (row in out.getJSONArray("rows").objects()) {
                                 val input =

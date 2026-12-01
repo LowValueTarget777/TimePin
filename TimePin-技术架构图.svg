@@ -25,7 +25,7 @@
 <text x="53" y="357" font-size="15" fill="#203c38" font-weight="400">会话或令牌 · 逐本校验角色</text>
 <rect x="821" y="302" width="343" height="72" rx="15" fill="#e2eaf3"/>
 <text x="837" y="332" font-size="20" fill="#334f70" font-weight="650">服务端日历命令</text>
-<text x="837" y="357" font-size="15" fill="#203c38" font-weight="400">授权后读写实例 SQLite</text>
+<text x="837" y="357" font-size="15" fill="#203c38" font-weight="400">SQLite 事件、搜索索引、动态及讨论附件</text>
 <text x="391" y="331" font-size="16" fill="#203c38" font-weight="400">查询所选日历或提交操作</text>
 <path d="M382 349H799" fill="none" stroke="#51867d" stroke-width="2" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
 <rect x="36" y="391" width="328" height="72" rx="15" fill="#e4eee6"/>
@@ -42,7 +42,7 @@
 <rect x="821" y="480" width="343" height="72" rx="15" fill="#e2eaf3"/>
 <text x="837" y="510" font-size="20" fill="#334f70" font-weight="650">服务器模型网关</text>
 <text x="837" y="535" font-size="15" fill="#203c38" font-weight="400">实例开关与账号 AI 授权均须通过</text>
-<text x="391" y="509" font-size="16" fill="#203c38" font-weight="400">鉴权后生成提案 · 设备操作返回手机</text>
+<text x="391" y="509" font-size="16" fill="#203c38" font-weight="400">鉴权后生成提案或识图草稿 · 客户端确认</text>
 <path d="M382 527H799" fill="none" stroke="#51867d" stroke-width="2" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
 <rect x="36" y="569" width="328" height="72" rx="15" fill="#e4eee6"/>
 <text x="53" y="599" font-size="20" fill="#194d42" font-weight="650">后台与局域网发现</text>

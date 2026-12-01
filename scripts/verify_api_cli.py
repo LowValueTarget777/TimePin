@@ -34,6 +34,11 @@ class Model(BaseHTTPRequestHandler):
         request = json.load(
             io.BytesIO(self.rfile.read(int(self.headers["Content-Length"])))
         )
+        if isinstance(request["messages"][0]["content"], list):
+            parts = request["messages"][0]["content"]
+            assert parts[1]["image_url"]["url"].startswith(("data:image/png;base64,", "data:image/jpeg;base64,"))
+            self.reply({"role": "assistant", "content": json.dumps({"events": [EVENT]})})
+            return
         names = {tool["function"]["name"] for tool in request["tools"]}
         if "group_create" in names:
             name, args = "group_create", {"name": "测试团组"}
@@ -45,9 +50,10 @@ class Model(BaseHTTPRequestHandler):
             "type": "function",
             "function": {"name": name, "arguments": json.dumps(args)},
         }
-        body = json.dumps(
-            {"choices": [{"message": {"role": "assistant", "tool_calls": [call]}}]}
-        ).encode()
+        self.reply({"role": "assistant", "tool_calls": [call]})
+
+    def reply(self, message):
+        body = json.dumps({"choices": [{"message": message}]}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -135,6 +141,36 @@ class Suite:
         return value
 
 
+def exercise_workspace(call, cal):
+    def run(op, **args):
+        return call(op, dict(calendarId=cal, **args))
+    assert call("workspace", {"op": "notification.detail"})["digestTime"] == ""
+    assert not call("notification.detail")["participantsOnly"]
+    assert call("notification.save", {"digestTime": "08:15", "participantsOnly": True})["digestTime"] == "08:15"
+    label = run("label.save", name="外勤", color="#115599", baseVersion=0)["id"]
+    assert run("label.list")["items"][0]["id"] == label
+    memo = run("memo.save", title="未排期", notes="带资料", baseVersion=0)["id"]
+    assert run("memo.list")["items"][0]["title"] == "未排期"
+    run("memo.delete", id=memo, baseVersion=1)
+    memo = run("memo.save", title="转日程", baseVersion=0)["id"]
+    record = run("memo.schedule", id=memo, baseVersion=1, span=EVENT["span"])["record"]
+    target = {"eventId": record["id"]}
+    assert run("event.search", text="转日程")["items"][0]["id"] == target["eventId"]
+    copies = run("event.copy", **target, baseVersion=1, dates=["2026-11-23","2026-11-25"])
+    assert len(copies["items"]) == 2
+    assert run("event.attend", **target, baseVersion=1, joined=True)["record"]["event"]["participants"]
+    post = run("thread.post", **target, text="附名单", name="members.txt", mime="text/plain", data="aGVsbG8=")
+    assert run("thread.list", **target)["items"][0]["id"] == post["id"]
+    assert run("attachment.get", **target, id=post["id"])["data"] == "aGVsbG8="
+    assert run("activity.list")["items"][0]["kind"] == "thread.post"
+    assert run("thread.delete", **target, id=post["id"])["ok"]
+    assert not run("thread.list", **target)["items"]
+    run("label.delete", id=label, baseVersion=1)
+    run("event.create", eventId="rec", event=dict(EVENT, repeat={"frequency":"daily","interval":1}))
+    split = run("event.split", eventId="rec", baseVersion=1, on="2026-11-20", cancel=True)
+    assert split["record"]["event"]["repeat"]["until"] == "2026-11-19"
+
+
 def exercise(s, password, model_url, apk):
     call = s.call
     contract = call("openapi")
@@ -180,6 +216,7 @@ def exercise(s, password, model_url, apk):
         {"name": "guest", "password": password, "invite": code},
         actor="guest",
     )["id"]
+    exercise_workspace(call, cal)
     call("instance.overview")
     call("changes")
     call("manage", {"op": "display.detail"})
@@ -369,6 +406,10 @@ def exercise(s, password, model_url, apk):
     call("model.members")
     call("model.grant", {"subject": "owner", "enabled": True})
     call("ai.tools", {"calendarId": book})
+    pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aKrcAAAAASUVORK5CYII="
+    draft = call("ai.scan", {"calendarId": book, "image": "data:image/png;base64," + pixel,
+                             "date": "2026-11-19", "timeZone": "Asia/Shanghai"})
+    assert draft["events"] == [EVENT]
     call("ai.scopeTools", {"calendarIds": [book]})
     call("ai.scopeQuery", {"calendarIds": [book], "window": WINDOW})
     call("ai.actionTools", {"scope": "account"})

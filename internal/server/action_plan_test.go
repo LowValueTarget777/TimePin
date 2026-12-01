@@ -28,6 +28,25 @@ func TestDeviceBackgroundCapability(t *testing.T) {
 	if shape.Validate(map[string]any{"mode": "photo", "image": "private"}) == nil {
 		t.Fatal("model accepted image data")
 	}
+	themes, err := themeSet()
+	if err != nil {
+		t.Fatal(err)
+	}
+	update := themes.inputs["background_update"]
+	if update.Validate(map[string]any{"theme": "glass"}) != nil || update.Validate(map[string]any{"widgetId": 1, "mode": "system"}) != nil ||
+		update.Validate(map[string]any{}) == nil || shape.Validate(map[string]any{"theme": "glass"}) == nil {
+		t.Fatal("device theme capability mismatch")
+	}
+	chips, err := eventBackgroundSet()
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := map[string]any{"widgetId": 42, "eventBackground": false}
+	current := chips.inputs["background_update"]
+	if current.Validate(params) != nil || update.Validate(params) == nil ||
+		current.Validate(map[string]any{"mode": "solid", "eventBackground": true}) == nil {
+		t.Fatal("event background must target a widget on a supporting device")
+	}
 }
 
 func TestAccountAssistantWithoutCalendars(t *testing.T) {
@@ -62,7 +81,6 @@ func TestAccountAssistantWithoutCalendars(t *testing.T) {
 	h.manage(a, "calendar.delete", obj{"target": initial["calendars"].([]any)[0].(obj)["id"]}, 200)
 	h.send(a, "ai/tools", obj{"calendarIds": []string{}}, 400)
 	request := obj{"scope": "account", "message": "创建轮班组", "context": obj{}}
-	h.send(a, "ai/actions", request, 403)
 	grant := func(on bool) {
 		q := "DELETE FROM ai_members WHERE user_id=?"
 		if on {
@@ -72,6 +90,8 @@ func TestAccountAssistantWithoutCalendars(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	grant(false)
+	h.send(a, "ai/actions", request, 403)
 	grant(true)
 	proposal := h.send(a, "ai/actions", request, 200)["proposal"].(obj)
 	if len(state()["groups"].([]any)) != 0 {

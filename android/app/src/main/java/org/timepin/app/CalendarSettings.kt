@@ -3,11 +3,10 @@ package org.timepin.app
 import android.Manifest
 import android.app.AlertDialog
 import android.content.pm.PackageManager
-import android.os.Build
 import android.view.View
-import android.widget.AdapterView
 import android.widget.ArrayAdapter
-import android.widget.LinearLayout
+import android.widget.ListPopupWindow
+import android.os.Build
 import android.text.InputType
 import java.util.Locale
 
@@ -32,7 +31,7 @@ private fun MainActivity.saveDisplay(value: MonthOptions) {
     work(fn = { Widgets.refresh(this) }) { reload() }
 }
 
-internal fun MainActivity.monthSettings(card: LinearLayout, item: (String, Int, () -> Unit) -> Unit) {
+internal fun MainActivity.monthSettings(item: (String, Int, () -> Unit) -> View) {
     val value = MonthOptions.read(this)
     val icon = R.drawable.ic_calendar
     val sunday = value.weekStart == "sunday"
@@ -61,22 +60,25 @@ internal fun MainActivity.monthSettings(card: LinearLayout, item: (String, Int, 
         }
     }
     val lunarMode = if (!value.lunar) 0 else if (value.lunarFormat == "numeric") 2 else 1
-    val lunarRow = row().apply { setPadding(dp(16), dp(6), dp(12), dp(6)); minimumHeight = dp(58) }
-    lunarRow.addView(medium("农历", 15), LinearLayout.LayoutParams(0, -2, 1f))
-    lunarRow.addView(calendarSpinner().apply {
-        contentDescription = "农历显示格式"
-        adapter = ArrayAdapter(this@monthSettings, android.R.layout.simple_spinner_dropdown_item,
-            listOf("关闭", "中文 · 廿五", "数字 · 11/25"))
-        setSelection(lunarMode, false)
-        onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onNothingSelected(parent: AdapterView<*>?) {}
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                if (position != lunarMode) saveDisplay(value.copy(lunar = position != 0,
-                    lunarFormat = if (position == 2) "numeric" else "text"))
+    val formats = listOf("关闭", "中文 · 廿五", "数字 · 11/25")
+    lateinit var lunarRow: View
+    lunarRow = item("农历 · " + formats[lunarMode], R.drawable.ic_lunar) {
+        ListPopupWindow(this).apply {
+            anchorView = lunarRow
+            isModal = true
+            setContentWidth(minOf(lunarRow.width, dp(220)))
+            setDropDownGravity(android.view.Gravity.END)
+            setBackgroundDrawable(windowSurface(14))
+            setAdapter(ArrayAdapter(this@monthSettings,android.R.layout.simple_list_item_single_choice,formats))
+            setOnItemClickListener { _, _, index, _ ->
+                dismiss()
+                saveDisplay(value.copy(lunar = index != 0, lunarFormat = if (index == 2) "numeric" else "text"))
             }
+            show()
+            listView?.choiceMode = android.widget.ListView.CHOICE_MODE_SINGLE
+            listView?.setItemChecked(lunarMode,true)
         }
-    })
-    card.addView(lunarRow)
+    }
     item("周数 · " + if (value.weekNumbers) "显示" else "隐藏", R.drawable.ic_list) {
         saveDisplay(value.copy(weekNumbers = !value.weekNumbers))
     }
@@ -91,6 +93,25 @@ internal fun MainActivity.monthSettings(card: LinearLayout, item: (String, Int, 
 
 internal fun MainActivity.reminderSettings(item: (String, Int, () -> Unit) -> Unit) {
     val on = Reminders.enabled(this)
+    item("参与范围与每日摘要", R.drawable.ic_clock) {
+        val account = Account.read(this)
+        val old = Reminders.options(this,account)
+            val box=padded()
+            val only=android.widget.CheckBox(this).apply { text="只提醒我参与的日程"; isChecked=old.participantsOnly }
+            val digest=field("每日摘要时间，如 08:30（留空关闭）",old.digestTime)
+            box.addView(only); box.addView(digest)
+            form("参与范围与每日摘要",box,"保存") { dialog ->
+                val clock=digest.text.toString().trim()
+                require(clock.isEmpty() || clock.matches(Regex("([01][0-9]|2[0-3]):[0-5][0-9]"))) { "请使用 24 小时时间，例如 08:30" }
+                val value=Reminders.Options(only.isChecked,clock).json()
+                work(Store.net,{
+                    require(Account.read(this)==account) { "账号已切换" }
+                    val saved=account?.api("workspace",value.copyJson().put("op","notification.save").put("operationId",uid())) ?: value
+                    check(Account.read(this)==account) { "账号已切换" }
+                    Reminders.acceptOptions(this,account,saved)
+                }) { dialog.dismiss(); reload() }
+            }
+    }
     item("日程通知 · " + if (on) "开" else "关", R.drawable.ic_clock) {
         if (
             !on &&

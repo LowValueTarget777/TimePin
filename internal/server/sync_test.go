@@ -11,6 +11,55 @@ import (
 	"testing"
 )
 
+func TestLegacyAdditionOrder(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// In v11 a batch could insert in a different order than its receipt.
+	for _, stmt := range []string{
+		"INSERT INTO teams VALUES('team','team')",
+		"INSERT INTO calendars VALUES('work','work','#336699',NULL,'team')",
+		`INSERT INTO events(calendar_id,event_id,record,source_version,live,first_day,last_day)
+		SELECT 'work',value,json_object('id',value,'version',1),0,1,'2026-11-17','2026-11-18' FROM json_each('["first","batch-b","batch-a","last"]')`,
+		`UPDATE events SET record=json_set(record,'$.version',2) WHERE event_id='first'`,
+		`INSERT INTO receipts VALUES('work','actor','batch',x'00','[]','{"rows":[{"eventId":"batch-a","index":0,"baseVersion":0,"outcome":"created"},{"eventId":"batch-b","index":1,"baseVersion":0,"outcome":"created"}]}')`,
+		"PRAGMA user_version=11",
+	} {
+		if _, err = db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	db, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	rows, err := db.Query(`SELECT event_id,json_extract(record,'$.version'),sync_seq FROM events ORDER BY json_extract(record,'$.addedAt')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for index, expected := range []string{"first", "batch-a", "batch-b", "last"} {
+		var id string
+		var version, seq int
+		if !rows.Next() {
+			t.Fatal("missing event", expected)
+		}
+		if err := rows.Scan(&id, &version, &seq); err != nil {
+			t.Fatal(err)
+		}
+		if id != expected || seq <= 5 || (index == 0 && version != 2) {
+			t.Fatal(id, version, seq)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSyncPaginationAndAuthority(t *testing.T) {
 	db, err := Open(filepath.Join(t.TempDir(), "sync.db"))
 	if err != nil {

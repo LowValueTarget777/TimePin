@@ -24,6 +24,9 @@ func TestConsoleUpgradeAndSeparateWeb(t *testing.T) {
 	if _, err = old.Exec("INSERT INTO users VALUES('old','owner',randomblob(16),randomblob(32)); INSERT INTO instance_admins VALUES('old'); INSERT INTO calendars VALUES('book','日历','#445566','old',NULL); INSERT INTO ai_members VALUES('old')"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err = old.Exec("INSERT INTO users VALUES('ungranted','member',randomblob(16),randomblob(32))"); err != nil {
+		t.Fatal(err)
+	}
 	legacy := secret()
 	if _, err = old.Exec("INSERT INTO sessions VALUES(?,'old',?)", digest(legacy), time.Now().Add(time.Hour).Unix()); err != nil {
 		t.Fatal(err)
@@ -51,8 +54,9 @@ func TestConsoleUpgradeAndSeparateWeb(t *testing.T) {
 	h.send(c, "manage", obj{"op": "instance.detail"}, 403)
 	h.send(c, "admin/state", nil, 401)
 	var grants int
-	if err = db.QueryRow("SELECT count(*) FROM ai_members WHERE user_id='old'").Scan(&grants); err != nil || grants != 1 {
-		t.Fatal("member grant lost", err)
+	var grantee string
+	if err = db.QueryRow("SELECT count(*),min(user_id) FROM ai_members").Scan(&grants, &grantee); err != nil || grants != 1 || grantee != "old" {
+		t.Fatal("migration changed existing member grants", grants, grantee, err)
 	}
 	for page, want := range map[string]int{"/": 404, "/login.html": 404, "/app.js": 404, "/admin": 200, "/admin/": 200, "/admin/panel.js": 200, "/admin/ui.js": 200, "/admin/components.js": 200, "/admin/app.css": 200, "/admin/providers.json": 200} {
 		res, e := c.Get(s.URL + page)

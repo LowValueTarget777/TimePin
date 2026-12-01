@@ -62,24 +62,52 @@ internal val frostArtwork by lazy {
     }
 }
 
+internal fun alpha(color: Int, opacity: Int) = Color.argb(opacity, Color.red(color), Color.green(color), Color.blue(color))
+
+internal class GlassPalette(val base: Int, val clear: Boolean) {
+    val dark = onColor(base) == Color.WHITE
+    private val contrast = onColor(base)
+    val panel = blend(base, if (dark) Color.BLACK else Color.WHITE, if (dark) .24f else .52f)
+    val ink = readableAccent(blend(base, contrast, .84f), panel, contrast)
+    val muted = readableAccent(blend(base, contrast, .60f), panel, contrast)
+    private val hue = FloatArray(3).also {
+        Color.colorToHSV(base,it)
+        if (it[1] > .03f) it[1] = (it[1] * 2.2f).coerceIn(.38f,.82f)
+        it[2] = if (dark) .94f else .43f
+    }
+    val accent = readableAccent(Color.HSVToColor(hue),panel,contrast)
+    val banner = blend(Color.HSVToColor(hue),Color.BLACK,.52f)
+    val rim = alpha(blend(base, Color.WHITE, .62f), if (clear) 118 else 178)
+    fun stops() = intArrayOf(alpha(panel, if (clear) 110 else 204),
+        alpha(base, if (clear) 52 else 140), alpha(panel, if (clear) 82 else 174))
+}
+
+internal fun android.content.Context.glassPalette(spec: Backdrop = Backdrops.read(this), mode: String = calendarMode()): GlassPalette {
+    val base = when {
+        mode == "glass" -> Color.rgb(39, 54, 65)
+        spec.mode == "solid" -> Color.parseColor(spec.color)
+        else -> Color.rgb(205, 224, 238)
+    }
+    return GlassPalette(base, mode == "glass")
+}
+
 internal class FrostGlass(private val app: MainActivity) {
     val selection = Backdrops.read(app)
     private val metrics = app.resources.displayMetrics
-    private val artwork = Backdrops.art(app, selection, 240,
-        (240f * metrics.heightPixels / metrics.widthPixels).toInt().coerceIn(100,600), pane = false)
+    private val artwork by lazy { Backdrops.art(app, selection, 240,
+        (240f * metrics.heightPixels / metrics.widthPixels).toInt().coerceIn(100,600), pane = false) }
     // Mip levels keep the backdrop diffuse even when a high-density launcher is in use.
-    private val diffuse = listOf(120, 60, 30, 15).fold(artwork) { src, width ->
+    private val diffuse by lazy { listOf(120, 60, 30, 15).fold(artwork) { src, width ->
         Bitmap.createScaledBitmap(src, width, (width * artwork.height / artwork.width).coerceAtLeast(1), true)
-    }
-    val wallpaper = BitmapDrawable(app.resources, artwork).apply { gravity = Gravity.FILL; isFilterBitmap = true }
+    } }
+    val wallpaper: android.graphics.drawable.Drawable get() = if (app.glassColors.clear)
+        android.graphics.drawable.ColorDrawable(alpha(app.glassColors.base, 174)) else BitmapDrawable(app.resources, artwork).apply { gravity = Gravity.FILL; isFilterBitmap = true }
 
     fun pane(radius: Int): GradientDrawable = object : GradientDrawable(
-        Orientation.TL_BR, if (selection.mode == "solid" && Color.luminance(Color.parseColor(selection.color)) < .42f)
-            intArrayOf(0xedffffff.toInt(), 0xc6fafcff.toInt(), 0xd5edf6ff.toInt())
-        else intArrayOf(0xb8ffffff.toInt(), 0x64fafcff, 0x85edf6ff.toInt())
+        Orientation.TL_BR, app.glassColors.stops()
     ) {
-        private val shader = BitmapShader(diffuse, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).also { it.shader = shader }
+        private val shader by lazy { BitmapShader(diffuse, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
+        private val paint by lazy { Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).also { it.shader = shader } }
         private val matrix = Matrix()
         private val frame = RectF()
         private val location = IntArray(2)
@@ -88,11 +116,11 @@ internal class FrostGlass(private val app: MainActivity) {
         private val lastViewport = Rect()
         init {
             cornerRadius = rounding
-            setStroke(app.dp(1), 0xcaffffff.toInt())
+            setStroke(app.dp(1), app.glassColors.rim)
         }
         override fun draw(canvas: Canvas) {
             val host = callback as? View
-            if (host != null && app.root.width > 0) {
+            if (!app.glassColors.clear && selection.mode != "solid" && host != null && app.root.width > 0) {
                 app.root.getLocationOnScreen(rootLocation)
                 host.getLocationOnScreen(location)
                 val x = rootLocation[0] - location[0] + host.scrollX
@@ -113,9 +141,3 @@ internal class FrostGlass(private val app: MainActivity) {
         }
     }
 }
-
-internal fun MainActivity.glaze(radius: Int, vararg colors: Long) =
-    GradientDrawable(GradientDrawable.Orientation.TL_BR, colors.map { it.toInt() }.toIntArray()).apply {
-        cornerRadius = dp(radius).toFloat()
-        setStroke(dp(1), 0xc8ffffff.toInt())
-    }

@@ -154,6 +154,7 @@ func TestAdaptersAndSharedModel(t *testing.T) {
 	}
 	chat := obj{"operationId": "chat-01", "calendarId": cal, "zone": "Asia/Shanghai", "message": "导入晚班"}
 	proposal = obj{"batch": obj{"source": "from-ai", "rows": []any{rows[1]}}}
+	h.console(root, "model.grant", obj{"subject": "Alice", "enabled": false}, 200)
 	h.send(alice, "ai/chat", chat, 403)
 	h.manage(bob, "model.grant", obj{"subject": "Bob", "enabled": true}, 403)
 	h.console(root, "model.grant", obj{"subject": "Alice", "enabled": true}, 200)
@@ -232,7 +233,7 @@ func TestPhaseTwoUpgrade(t *testing.T) {
 	}
 	defer db.Close()
 	var version, count int
-	if e = db.QueryRow("pragma user_version").Scan(&version); e != nil || version != 11 {
+	if e = db.QueryRow("pragma user_version").Scan(&version); e != nil || version != 13 {
 		t.Fatal(version, e)
 	}
 	if e = db.QueryRow("SELECT COUNT(*) FROM import_batches WHERE calendar_id='work' AND id='batch-before-upgrade'").Scan(&count); e != nil || count != 1 {

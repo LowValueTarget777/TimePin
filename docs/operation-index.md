@@ -23,6 +23,7 @@ CLI 直接接受第三列的命令名。GET 的路径和查询参数放入同一
 | POST | `/ai/chat` | `aiChat` | 成员会话 | `operationId`, `calendarId?`, `message`, `zone`, `history?`, `calendarIds?` | 按成员授权调用实例模型 |
 | POST | `/ai/confirm` | `aiConfirm` | 成员会话 | `operationId` | 确认已有对话的批量提案 |
 | POST | `/ai/query` | `ai.scopeQuery` | 成员会话 | `calendarIds`, `window` | 按所选日历分组查询日程，不调用模型 |
+| POST | `/ai/scan` | `ai.scan` | 成员会话 | `calendarId`, `date`, `timeZone`, `image` | 用成员获准使用的实例视觉模型生成图片日程草稿 |
 | GET | `/ai/tools` | `ai.tools` | 成员会话 | `calendarId` | 读取所选日历授权的个人模型工具 |
 | POST | `/ai/tools` | `ai.scopeTools` | 成员会话 | `calendarIds` | 读取所选日历可用工具和目标编号 |
 | GET | `/batches` | `batches` | 成员会话 / 日历令牌 | `calendarId`, `before?` | 按倒序查询最多 50 个导入批次 |
@@ -40,6 +41,7 @@ CLI 直接接受第三列的命令名。GET 的路径和查询参数放入同一
 | GET | `/releases/{package}/{code}/apk` | `android.download` | 成员会话 | `package`, `code` | 下载已发布的 APK |
 | GET | `/state` | `state` | 成员会话 / 日历令牌 / 匿名 | — | 账号、可见日历、组与模型授权 |
 | POST | `/sync/pull` | `sync.pull` | 成员会话 / 日历令牌 | `calendarId`, `cursor?`, `limit?`, `sources?` | 按日历建立副本、续传变更或接收撤权通知 |
+| POST | `/workspace` | `workspace` | 成员会话 / 日历令牌 | 按下表具体操作 | 成员协作、检索与个人通知设置 |
 
 另有两份可直接 GET 下载的机器契约，`/api/v1/openapi.json` 和 `/api/v1/schema.json`。本机 `timepinctl openapi` 输出当前 CLI 编译时的 OpenAPI；部署版本不同，优先对照目标服务器返回的契约。
 
@@ -52,11 +54,15 @@ CLI 直接接受第三列的命令名。GET 的路径和查询参数放入同一
 | 命令 | 必填输入 | 用途 |
 |---|---|---|
 | `batches` | `calendarId` | 列出日历最近的导入批次，可用 before 游标翻页 |
+| `event.attend` | `calendarId`, `operationId`, `eventId`, `baseVersion`, `joined` | 当前成员加入或退出事件参与人名单。 |
+| `event.copy` | `calendarId`, `operationId`, `eventId`, `baseVersion`, `dates` | 将单次事件复制到最多三十个不连续日期。 |
 | `event.create` | `calendarId`, `operationId`, `eventId`, `event` | 在当前日历中新建事件，创建者来自调用身份。用户只指定日期时默认创建全天事件（span.kind=date，end 为最后一天的次日）；用户指定具体时刻时使用 timed。 |
 | `event.delete` | `calendarId`, `operationId`, `eventId`, `baseVersion` | 按基准版本删除事件并保留带版本的标记。 |
 | `event.get` | `calendarId`, `eventId` | 按稳定编号获取事件和当前版本，包括删除标记。 |
 | `event.query` | `calendarId`, `window` | 展开时间窗口内的日程，可按参与人筛选。 |
 | `event.replace` | `calendarId`, `operationId`, `eventId`, `baseVersion`, `event` | 按基准版本替换完整的事件内容。 |
+| `event.search` | `calendarId` | 按标题、备注、地点、标签或参与人搜索。省略条件可检索历史日程。 |
+| `event.split` | `calendarId`, `operationId`, `eventId`, `baseVersion`, `on` | 按原发生日期修改或取消本次及以后的重复日程，保留已有例外。 |
 | `import.commit` | `calendarId`, `operationId`, `batch` | 提交导入并返回批次编号与逐行结果。 |
 | `import.preview` | `calendarId`, `operationId`, `batch` | 预览导入的逐行结果和基准版本。 |
 | `import.undo` | `calendarId`, `operationId`, `batchId` | 在当前权限与版本下撤销一批导入，保护后来的修改。 |
@@ -88,12 +94,31 @@ CLI 直接接受第三列的命令名。GET 的路径和查询参数放入同一
 | `token.list` | — | 列出本人的自动化令牌 |
 | `token.revoke` | `operationId`, `target` | 撤销本人的令牌 |
 
+### 成员动态、标签、共享备忘与事件讨论
+
+| 命令 | 必填输入 | 用途 |
+|---|---|---|
+| `activity.list` | `calendarId` | 查看本日历最近十四天的成员动态。 |
+| `attachment.get` | `calendarId`, `eventId`, `id` | 按事件和讨论编号下载拥有读取权限的附件。 |
+| `label.delete` | `calendarId`, `operationId`, `id`, `baseVersion` | 删除没有日程引用的标签。 |
+| `label.list` | `calendarId` | 读取日历的命名颜色标签。 |
+| `label.save` | `calendarId`, `operationId`, `baseVersion`, `name`, `color` | 创建或更新命名颜色标签。 |
+| `memo.delete` | `calendarId`, `operationId`, `id`, `baseVersion` | 删除共享备忘。 |
+| `memo.list` | `calendarId` | 读取未排期的共享备忘。 |
+| `memo.save` | `calendarId`, `operationId`, `baseVersion`, `title` | 创建或更新共享备忘。 |
+| `memo.schedule` | `calendarId`, `operationId`, `id`, `baseVersion`, `span` | 在一个事务内把未排期备忘转为有日期的事件。 |
+| `thread.delete` | `calendarId`, `eventId`, `id`, `operationId` | 作者或日历管理者删除指定讨论及附件，立即解除下载并释放配额。 |
+| `thread.list` | `calendarId`, `eventId` | 分页查看事件讨论和附件元数据。 |
+| `thread.post` | `calendarId`, `operationId`, `eventId` | 发布文字、图片或不超过 4 MiB 的文件。 |
+
 ### 个人设置
 
 | 命令 | 必填输入 | 用途 |
 |---|---|---|
 | `display.detail` | — | 读取本人月历显示设置 |
 | `display.update` | `operationId`, `display` | 保存本人月历显示设置，system 表示使用查看设备的地区 |
+| `notification.detail` | — | 查看当前账号的参与人过滤及每日摘要时间。 |
+| `notification.save` | `operationId`, `participantsOnly`, `digestTime` | 设置当前账号的参与人过滤及每日摘要时间，空时间表示关闭。 |
 | `profile.detail` | — | 获取本人昵称、登录名及已设置的头像 |
 | `profile.update` | `operationId`, `revision` | 更新本人昵称或头像，返回最新资料摘要 |
 
@@ -102,7 +127,7 @@ CLI 直接接受第三列的命令名。GET 的路径和查询参数放入同一
 | 命令 | 必填输入 | 用途 |
 |---|---|---|
 | `instance.account` | `operationId`, `target`, `enabled` | 启用或停用实例账号 |
-| `instance.accountCreate` | `operationId`, `name`, `password` | 创建成员账号与默认个人日历 |
+| `instance.accountCreate` | `operationId`, `name`, `password` | 创建成员账号与默认个人日历，并授予实例共用模型的成员权限 |
 | `instance.accountPassword` | `operationId`, `target`, `password` | 重设成员密码并撤销会话、令牌与恢复码 |
 | `instance.accountRename` | `operationId`, `target`, `name` | 按成员编号修改登录名 |
 | `instance.backupCreate` | `operationId` | 在服务器数据目录创建并校验 SQLite 快照 |
@@ -137,12 +162,14 @@ CLI 直接接受第三列的命令名。GET 的路径和查询参数放入同一
 
 | 命令 | 必填输入 | 用途 |
 |---|---|---|
+| `updates.detail` | `versionCode` | 读取当前手机、已登录实例和账号是否跳过指定安卓构建的自动更新提示。返回 versionCode 和 skipped，离线可读。 |
+| `updates.skip` | `versionCode` | 跳过当前账号在本机的指定新构建提示。versionCode 为高于已安装版本的整数构建号，重复操作返回相同结果。手动检查仍可安装。 |
 | `drafts.list` | — | 分页读取当前手机、登录账号与实例的待处理草稿目录，含已撤权日历。每页最多 30 条，next 用作下一页的 after。离线可用。 |
 | `drafts.detail` | `seq` | 按 seq 取回本人保存在手机的命令文本 input。使用返回的 nextOffset 原样续读并拼接。已撤权的日历只返回本机输入。 |
 | `server.detail` | — | 读取本机选择的服务器与账号登录状态。 |
 | `server.connect` | `url` | 匿名验证并保存手机选定的 TimePin 地址，可显式输入公网 HTTP。已登录时先比对同一实例的随机校验值，再切换传输地址，保留账号、本地日历和组件。 |
-| `background.detail` | — | 读取安卓设备的背景。省略 widgetId 表示应用，返回 mode、color 和 hasPhoto。 |
-| `background.update` | `mode` | 设置安卓应用或指定组件背景。frost 为雾光，solid 为纯色，photo 重用该位置已选择的照片，follow 仅用于组件。 |
+| `background.detail` | — | 读取安卓设备的背景。省略 widgetId 表示应用，返回 mode、color 和 hasPhoto，应用还返回 theme，组件还返回事件彩色背景开关 eventBackground。 |
+| `background.update` | — | 设置安卓应用或指定组件外观。frost 为雾光，solid 为纯色，photo 重用照片，follow 跟随应用、system 跟随系统亮暗、glass 为透明玻璃。应用可单独更新 theme。指定 widgetId 时可独立设置 eventBackground，控制日程是否使用事件色作底色，默认开启。 |
 | `background.photo` | `image` | 导入设备私有照片并设为背景。image 为长边不超过 1280 像素的图片 Base64。 |
 | `display.detail` | — | 读取手机月历设置 |
 | `display.update` | — | 修改指定的手机月历设置，holidayRegion 为 system、off 或国家地区代码 |
@@ -154,7 +181,7 @@ CLI 直接接受第三列的命令名。GET 的路径和查询参数放入同一
 | `system.autoImport.detail` | — | 读取本机自动导入开关和系统读取权限 |
 | `system.autoImport.update` | `enabled` | 设置本机自动导入系统日历的开关。系统读取权限由用户在手机上授予。 |
 | `widgets.detail` | — | 列出本机已添加的月历和近期日程组件及选中的日历 |
-| `widgets.update` | `widgetId`, `calendarIds` | 设置指定桌面组件所显示的日历 |
+| `widgets.update` | `widgetId`, `calendarIds` | 设置组件日历和范围。月历接受 month/week，近期日程接受 agenda/day；周或日可定位日期，选择今天恢复自动换日。 |
 | `sync.detail` | `calendarId` | 读取一本本机日历的同步状态、队首冲突及待提交数量 |
 | `sync.run` | `calendarId` | 立即同步指定日历及待提交队列 |
 | `sync.resolve` | `calendarId`, `revision`, `choice`, `operationId` | 处理已核对版本的冲突。remote 放弃该日历队列中的所有草稿并重建；local 仅重试唯一的冲突改班 |

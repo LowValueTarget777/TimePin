@@ -1,5 +1,6 @@
 package org.timepin.app
 
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
@@ -38,12 +39,38 @@ internal fun PackageManager.readSignedUpdate(file: File, pkg: String): Pair<Pack
     return archive to current
 }
 
+internal object UpdatePrompts {
+    private fun key(context: Context, account: Account) =
+        "skipped/${context.packageName}/${account.origin}/${account.user}"
+
+    fun isSkipped(context: Context, account: Account, versionCode: Long): Boolean =
+        context.getSharedPreferences("app-updates", Context.MODE_PRIVATE)
+            .getStringSet(key(context, account), emptySet()).orEmpty().contains(versionCode.toString())
+
+    @Synchronized
+    fun skip(context: Context, account: Account, versionCode: Long) {
+        require(Account.read(context) == account) { "账号已切换，请重新检查更新" }
+        val installed = context.packageManager.getPackageInfo(context.packageName, 0).code()
+        require(versionCode > installed) { "只能跳过比当前应用更新的版本" }
+        val prefs = context.getSharedPreferences("app-updates", Context.MODE_PRIVATE)
+        val key = key(context, account)
+        val skipped = prefs.getStringSet(key, emptySet()).orEmpty()
+            .filterTo(mutableSetOf()) { (it.toLongOrNull() ?: 0) > installed }
+        skipped.add(versionCode.toString())
+        prefs.edit().putStringSet(key, skipped).apply()
+    }
+}
+
 internal class AppUpdates(private val app: MainActivity) {
+    private class Check(val account: Account, var manual: Boolean)
+    private data class Offer(val account: Account, val release: JSONObject, val manual: Boolean)
+
     private val pkg get() = app.packageName
     private val installed get() = app.packageManager.getPackageInfo(pkg, 0)
-    private var checking = false
+    private val prefs = app.getSharedPreferences("app-updates", Context.MODE_PRIVATE)
+    private var checking: Check? = null
     private var downloading = false
-    private var awaitingFocus: Pair<Account, JSONObject>? = null
+    private var awaitingFocus: Offer? = null
     private var afterPermission: Pair<Account, File>? = null
 
     fun page(): View = with(app) {
@@ -61,10 +88,16 @@ internal class AppUpdates(private val app: MainActivity) {
     }
 
     fun showAvailableUpdate() {
-        val (account, release) = awaitingFocus ?: return
-        if (!app.hasWindowFocus()) return
+        val (account, release, manual) = awaitingFocus ?: return
+        if (Account.read(app) != account || app.isFinishing || app.isDestroyed) {
+            awaitingFocus = null
+            return
+        }
+        val skipped = !manual && UpdatePrompts.isSkipped(app, account, release.getLong("versionCode"))
+        if (!skipped && !app.hasWindowFocus()) return
         awaitingFocus = null
-        if (Account.read(app) == account) offer(account, release)
+        rememberCheck(account)
+        if (!skipped) showRelease(account, release)
     }
 
     fun foreground() {
@@ -77,43 +110,95 @@ internal class AppUpdates(private val app: MainActivity) {
         check(false)
     }
 
+    // Preserve the foreground-check timestamp used by existing installations.
+    private fun checkedKey(account: Account) = account.origin + "/" + account.user
+
+    private fun rememberCheck(account: Account) {
+        prefs.edit().putLong(checkedKey(account), System.currentTimeMillis()).apply()
+    }
+
     private fun check(manual: Boolean) {
         val account = Account.read(app)
         if (account == null) {
             if (manual) app.message("请先在「账号与同步」登录服务器")
             return
         }
-        if (checking || downloading) {
-            if (manual) app.message("正在检查或下载更新")
+        val active = checking
+        if (active != null && active.account == account) {
+            if (manual) active.manual = true
             return
         }
-        val prefs = app.getSharedPreferences("app-updates", 0)
-        val key = account.origin + "/" + account.user
+        if (downloading) {
+            if (manual) app.message("正在下载更新")
+            return
+        }
+        if (!manual && awaitingFocus?.account == account) {
+            showAvailableUpdate()
+            return
+        }
+        awaitingFocus = null
+        val key = checkedKey(account)
         val now = System.currentTimeMillis()
         if (!manual && now - prefs.getLong(key, 0) in 0 until checkInterval) return
-        checking = true
-        app.work(Store.net, { runCatching { account.api("releases/" + pkg + "/latest").optJSONObject("release") } }) { result ->
-            checking = false
+        val request = Check(account, manual)
+        checking = request
+        app.work(Store.net, { runCatching {
+            account.api("releases/" + pkg + "/latest").optJSONObject("release")?.apply {
+                require(getString("packageName") == pkg && getLong("versionCode") > 0 &&
+                    getString("versionName").isNotBlank() && getLong("bytes") in 1..limit) { "更新信息无效" }
+            }
+        } }) { result ->
+            if (checking !== request) return@work
+            checking = null
             if (Account.read(app) != account) return@work
             result.onSuccess { r ->
-                prefs.edit().putLong(key, now).apply()
-                if (r != null && r.getString("packageName") == pkg && r.getLong("versionCode") > installed.code()) {
-                    awaitingFocus = account to r
+                val current = installed
+                val code = r?.getLong("versionCode")
+                val newer = code != null && code > current.code()
+                val matchesInstalled = code == current.code() && r.getString("versionName") == current.versionName
+                if (r != null && (newer || request.manual && matchesInstalled)) {
+                    // A dialog or another activity may own focus; opening the app again must
+                    // still offer the update if this Activity is destroyed before it can show.
+                    awaitingFocus = Offer(account, r, request.manual)
                     showAvailableUpdate()
-                } else if (manual) app.message(if (r == null) "服务器尚未发布此应用的安装包" else "当前已是最新版本")
+                } else {
+                    rememberCheck(account)
+                    if (request.manual) app.message(if (r == null) "服务器尚未发布此应用的安装包" else "服务器没有比当前版本更新的安装包")
+                }
             }.onFailure {
                 // Retry transient failures on a later foreground entry.
                 prefs.edit().putLong(key, now - checkInterval + 5 * 60 * 1000L).apply()
-                if (manual) app.message(if (it is HttpFailure && it.status == 404) "此服务器尚未支持应用更新" else it.message ?: "检查更新失败")
+                if (request.manual) app.message(if (it is HttpFailure && it.status == 404) "此服务器尚未支持应用更新" else it.message ?: "检查更新失败")
             }
         }
     }
 
-    private fun offer(account: Account, release: JSONObject) {
-        val size = release.getLong("bytes")
-        val description = listOf(release.optString("notes"), "%.1f MiB · %s".format(size / 1048576.0, account.endpoint))
-            .filter { it.isNotBlank() }.joinToString("\n\n")
-        app.calendarDialog().setTitle("发现新版本 " + release.getString("versionName")).setMessage(description)
+    private fun showRelease(account: Account, release: JSONObject) {
+        val name = release.getString("versionName")
+        val code = release.getLong("versionCode")
+        val notes = (release.opt("notes") as? String).orEmpty().trim()
+        val details = with(app) {
+            column().apply {
+                setPadding(dp(24), dp(10), dp(24), dp(12))
+                addView(medium("更新说明", 16))
+                addView(text(notes.ifEmpty { "此版本未提供更新说明" }, 15, if (notes.isEmpty()) muted else ink).apply {
+                    setPadding(0, dp(8), 0, dp(14))
+                    setLineSpacing(dp(2).toFloat(), 1f)
+                })
+                val size = "%.1f MiB".format(release.getLong("bytes") / 1048576.0)
+                addView(text("$name（$code） · $size\n${account.endpoint}", 13, muted))
+            }
+        }
+        val dialog = app.calendarDialog().setView(app.scroll(details))
+        if (code == installed.code()) {
+            dialog.setTitle("当前已是最新版本").setPositiveButton("关闭", null).show()
+            return
+        }
+        dialog.setTitle("发现新版本 " + name)
+            .setNeutralButton("跳过此版本") { _, _ ->
+                runCatching { UpdatePrompts.skip(app, account, release.getLong("versionCode")) }
+                    .onFailure { app.message(it.message ?: "跳过更新失败") }
+            }
             .setNegativeButton("稍后", null).setPositiveButton("下载并安装") { _, _ ->
                 if (downloading || Account.read(app) != account) return@setPositiveButton
                 downloading = true

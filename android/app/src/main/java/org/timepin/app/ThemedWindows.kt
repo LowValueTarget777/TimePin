@@ -24,18 +24,25 @@ internal fun Context.calendarMode(): String = getSharedPreferences("display",Con
     .getString("theme","frost") ?: "frost"
 
 internal fun Context.calendarDark() = when (calendarMode()) {
-    "frost", "light" -> false
+    "glass" -> true
+    "frost" -> glassPalette().dark
+    "light" -> false
     "dark" -> true
     else -> resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
 }
 
 internal fun Activity.installCalendarTheme() = setTheme(when {
-    calendarMode() == "frost" -> R.style.CalendarFrost
+    calendarMode() == "frost" && !calendarDark() -> R.style.CalendarFrost
     calendarDark() -> R.style.CalendarDark
     else -> R.style.CalendarLight
 })
 
 private fun Activity.themeColor(attr: Int): Int {
+    if (calendarMode() in setOf("frost","glass")) {
+        val palette = glassPalette()
+        if (attr == android.R.attr.colorAccent) return palette.accent
+        if (attr == android.R.attr.textColorPrimary) return palette.ink
+    }
     val value = TypedValue()
     theme.resolveAttribute(attr, value, true)
     return if (value.resourceId == 0) value.data else getColor(value.resourceId)
@@ -77,23 +84,17 @@ internal fun Activity.calendarButton(label: String, primary: Boolean = false, cl
 }
 
 internal fun Activity.windowSurface(radius: Int): GradientDrawable {
-    val frost = calendarMode() == "frost"
+    val frost = calendarMode() in setOf("frost","glass")
     val density = resources.displayMetrics.density
     val dark = calendarDark()
     val surface = if (frost) {
-        val backdrop = Backdrops.read(this)
-        val tint = when (backdrop.mode) {
-            "solid" -> Color.parseColor(backdrop.color)
-            "photo" -> Backdrops.art(this,backdrop,1,1,true).getPixel(0,0)
-            else -> 0xffa9bfda.toInt()
-        }
+        val palette = glassPalette()
         GradientDrawable(GradientDrawable.Orientation.TL_BR,intArrayOf(
-            0xf7ffffff.toInt(),blend(Color.WHITE,tint,.20f) and 0xffffff or 0xed000000.toInt(),
-            blend(Color.WHITE,tint,.38f) and 0xffffff or 0xec000000.toInt()))
+            alpha(palette.panel,248),alpha(blend(palette.panel,palette.base,.4f),242)))
     } else GradientDrawable().apply { setColor(if (dark) 0xff202b29.toInt() else 0xfffffefa.toInt()) }
     surface.cornerRadius = radius*density
     surface.setStroke(density.roundToInt().coerceAtLeast(1), when {
-        frost -> 0xdcffffff.toInt()
+        frost -> glassPalette().rim
         dark -> 0xff43544b.toInt()
         else -> 0xffdbe2d9.toInt()
     })
@@ -101,7 +102,7 @@ internal fun Activity.windowSurface(radius: Int): GradientDrawable {
 }
 
 internal fun Activity.dimWindow(win: Window) {
-    val frost = calendarMode() == "frost"
+    val frost = calendarMode() in setOf("frost","glass")
     win.setDimAmount(if (frost) .27f else .45f)
     if (frost && Build.VERSION.SDK_INT >= 31 && windowManager.isCrossWindowBlurEnabled) {
         win.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)

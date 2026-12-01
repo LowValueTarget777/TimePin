@@ -278,22 +278,27 @@ func (a *App) chatTurn(r *http.Request, stream *chatStream) (any, error) {
 		if tool.Route == "commands" {
 			args["v"] = 1
 			args["calendarId"] = t.calendar.ID
+		} else if tool.Route == "workspace" {
+			args["calendarId"] = t.calendar.ID
 		} else if tool.Route == "manage" && !strings.HasPrefix(tool.Op, "display.") {
 			args["target"] = t.calendar.ID
 		}
-		if tool.Op != "batches" && tool.Op != "event.query" && tool.Op != "event.get" && tool.Op != "import.undoPreview" && !strings.HasSuffix(tool.Op, ".detail") {
+		if !workspaceReadTool(tool.Op) && tool.Op != "batches" && tool.Op != "event.query" && tool.Op != "event.get" && tool.Op != "import.undoPreview" && !strings.HasSuffix(tool.Op, ".detail") {
 			args["operationId"] = "chat-" + hex.EncodeToString(digest(t.user.ID + "\x00" + in.OperationID)[:16])
 		}
 		if tool.Op == "event.create" {
 			args["eventId"] = "e-" + args["operationId"].(string)
 		}
+		if tool.Op == "thread.post" && (args["name"] != nil || args["data"] != nil || args["mime"] != nil) {
+			return nil, invalid("请通过附件入口选择文件")
+		}
 		raw, _ = json.Marshal(args)
-		if tool.Route == "manage" {
+		if tool.Route == "manage" || tool.Route == "workspace" {
 			if e := contract.ValidateManagement(raw); e != nil {
 				return nil, invalid("模型未提供完整有效的日历管理参数")
 			}
 		}
-		if tool.Op != "event.query" && tool.Op != "event.get" && tool.Op != "batches" && tool.Op != "display.detail" {
+		if !workspaceReadTool(tool.Op) && tool.Op != "event.query" && tool.Op != "event.get" && tool.Op != "batches" && tool.Op != "display.detail" {
 			return a.finishTurn(ctx, r, t, tool.Op, raw, "", nil)
 		}
 		v, e := transaction(ctx, a.DB, func(tx *sql.Tx) (any, error) {
@@ -307,6 +312,9 @@ func (a *App) chatTurn(r *http.Request, stream *chatStream) (any, error) {
 			if broad {
 				window, _ := json.Marshal(args["window"])
 				return queryScope(ctx, tx, u, t.scope, window)
+			}
+			if tool.Route == "workspace" {
+				return workspaceJSON(ctx, tx, u, raw)
 			}
 			if tool.Op == "display.detail" {
 				return a.manage(tx, u, management{Op: tool.Op})
@@ -344,12 +352,25 @@ func (a *App) chatTurn(r *http.Request, stream *chatStream) (any, error) {
 var chatOpID = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 
 func validOpID(s string) bool { return chatOpID.MatchString(s) }
-func chatToolAllowed(t contract.Tool, role string) bool {
-	switch t.Op {
-	case "event.query", "event.get":
+func workspaceReadTool(op string) bool {
+	switch op {
+	case "activity.list", "event.search", "label.list", "memo.list", "thread.list":
 		return true
-	case "event.create", "event.replace", "event.delete", "import.commit", "import.undo", "import.preview", "import.undoPreview", "batches":
+	}
+	return false
+}
+func chatToolAllowed(t contract.Tool, role string) bool {
+	if workspaceReadTool(t.Op) {
+		return true
+	}
+
+	switch t.Op {
+	case "event.query", "event.get", "thread.post", "thread.delete", "event.attend":
+		return true
+	case "event.copy", "event.split", "memo.save", "memo.delete", "memo.schedule", "event.create", "event.replace", "event.delete", "import.commit", "import.undo", "import.preview", "import.undoPreview", "batches":
 		return role != "reader"
+	case "label.save", "label.delete":
+		return rank(role) >= 3
 	case "calendar.visible", "display.detail", "display.update":
 		return true
 	case "calendar.delete", "calendar.update", "calendar.grant", "calendar.share", "calendar.invite", "calendar.uninvite", "calendar.detail":
@@ -388,6 +409,11 @@ func chatTools(role string, canDelete bool) []any {
 			continue
 		}
 		hidden := map[string]bool{"operationId": true, "calendarId": true, "target": true}
+		if t.Op == "thread.post" {
+			hidden["mime"] = true
+			hidden["name"] = true
+			hidden["data"] = true
+		}
 		if t.Op == "event.create" {
 			hidden["eventId"] = true
 		}

@@ -79,7 +79,7 @@ uvx --from openapi-spec-validator openapi-spec-validator contract/v1/openapi.jso
 
 安卓选择服务器与成员认证分别验收。匿名连接只校验实例并保存地址，重开或退出后可从独立页面登录或注册。验收邀请注册、已有日历副本、同账号重新登录和已登录时更换实例的限制。后台成员建号、改名、重设密码及按所有者查看日历，运行 `go test -run 'TestConsoleMemberCredentials|TestConsoleOperations' ./internal/server`。测试成员密码只用于隔离实例。
 
-安卓与个人 Web 缺省均为雾光毛玻璃和冰蓝纯色（#DCE7F4），升级优先读取显式偏好。应用自绘的返回、按钮、菜单和对话框复用主题控件及面板样式。调整主题时，在开启注册的回环验收实例运行 `scripts/verify_web_appearance.cjs`（使用下文 Playwright 的 run-code），在安卓 QA 包运行 `AppearanceTest#testThemeBackAndColorPicker` 与 `AppearanceTest#testWidgetBackdropIsolation`。验证拖动、输入、保存、取消、按账号隔离及组件独立背景。
+安卓与个人 Web 缺省均为雾光毛玻璃和冰蓝纯色（#DCE7F4），升级优先读取显式偏好。应用自绘的返回、按钮、菜单和对话框复用主题控件及面板样式。调整主题时，在开启注册的回环验收实例运行 `scripts/verify_web_appearance.cjs`（使用下文 Playwright 的 run-code），在安卓 QA 包运行 `AppearanceTest#testThemeBackAndColorPicker` 与 `AppearanceTest#testWidgetBackdropIsolation`。验证拖动、输入、保存、取消、按账号隔离及组件独立背景。更改组件颜色时，在 QA 包执行 `AppearanceTest#testWidgetSystemThemeSwitch` 和 `AppearanceTest#testGlassPaletteAndTransparency`，检查两个系统亮暗模式和半透明像素。测试后恢复系统原模式。
 
 账号资料归个人会话，日历令牌和管理后台不能代改。状态与变化摘要只查昵称、版本，头像按需读取。变更资料接口时执行 `go test -run TestPersonalProfile ./internal/server`；在开放注册的回环实例用 Playwright CLI 运行 `scripts/verify_web_profile.cjs`。安卓核对登录后身份卡、选图更换、跨端刷新、离线查看、退出和换号。调整组件初始布局时，在桌面保留原绑定，打开 App 后验证月历日期与近期日程内容。
 
@@ -101,13 +101,25 @@ npx --yes --package @playwright/cli playwright-cli -s=web-settings close
 
 账号助手通过个人会话确认建日历、建团组或接受邀请。日历对话取消全选仍须禁止发送，只有显式进入账号管理才可在没有日历时发送。设备提案由手机复核选区、组件编号、账号及冲突版本后执行。修改这些入口时，运行 `go test -run TestAccountAssistantWithoutCalendars ./internal/server`、在开启注册的回环测试实例运行 `scripts/verify_assistant_actions.cjs`，以及真机 `DeviceTest#testAccountAndDeviceActions`（参数同助手流式验收）和 `AppearanceTest#testAssistantCalendarSelection`。每个操作同时验证界面入口、确认回执、空选区、授权变化及重试状态。
 
+调整同日事件排序时，共用样例 `addition-order.json` 核对全天、定时、跨日、编辑及批量重试。运行 `TestLegacyAdditionOrder` 验证服务端 v11 回填及游标，安卓 QA 运行 `DeviceTest#testWidgetAdditionOrder`，再用回环验收实例运行 `DeviceTest#testAdditionOrderSync`。浏览器在同一实例运行 `scripts/verify_event_order.cjs` 检查跨日历月历、当天详情和日程列表。
+
+## 协作与排班验收
+
+服务端动态、互动、照片和文件按当前成员或日历令牌授权。共享工作区写入与操作回执共用事务，单次识图仅产生候选。修改这些接口时同步更新 OpenAPI、CLI/MCP 目录和 Web、安卓入口。运行 `go test -run 'TestImageScan|TestCalendarWorkspace|TestWorkspace|TestPortableContract|TestSQLPortableCases' ./calendar ./internal/server` 和 `python scripts/verify_api_cli.py`。月重复按星期的跨端样例为 `monthly-weekday.json`。
+
+本批安卓验收使用独立 Android 模拟器、QA 包、系统通知许可和组件绑定许可。通过 ADB reverse 连接开放注册的隔离实例，实例模型指向返回「早班」样例的视觉兼容测试端点。运行 `PlannerFeaturesTest`、`PlannerIntegrationTest`、`PlannerScanUiTest` 和 `DeviceTest#testPortableContract`，前两组传入 `-e serverUrl http://127.0.0.1:<端口>`。用常规和紧凑高度分别运行 `AppearanceTest#testDateSelectionAndNavigation`，验证可见色条和「+N」都能打开正确的事件。模型接口联测与实际供应商的图片识别效果分别记录。
+
 ## 安卓分发与版本验收
+
+发布时在 `contract/v1/release.json` 的 `notes` 填写面向手机用户的本版更新说明。用正式 APK 在隔离后台留空发布，核对版本记录、成员 `android.latest` 与包内多行说明一致。自填说明应优先，旧包缺少说明仍可安装。安卓自动和手动提示、同版本回看用 `AppUpdatePromptTest#testForegroundSkipAndManualCheck` 验证。
 
 官方包沿用已发布证书，自签名社区包用独立包名 `org.timepin.app.community` 和持有者的长期密钥。发布渠道变更时验证两个包可并存、成员按包名取得相应更新、旧实例仍可下载官方包。更新构建依赖时同步维护 [第三方许可声明](./THIRD_PARTY_NOTICES.md)，检查 APK、Linux 发布目录和镜像中的随附许可。独立公开仓库从 Git 归档建立，使用公开作者身份；本地历史、私有验收报告、签名材料和运行日志留在开发端。
 
 正式、开发及 QA 使用独立包名。日常版沿用已发布证书，开发、预览及 QA 共用专用测试证书。正式打包和凭据恢复见[安卓构建说明](./docs/android.md)。每次调整签名核对旧正式包、新 release、QA 应用及运行器的签名，再在小米 8 用 `adb install -r` 核对原账号和组件。
 
 修改 APK 验签时，在小米 8 的独立 QA 包运行 `adb shell am instrument -w -e class org.timepin.app.UpdateArchiveTest org.timepin.app.qa.test/android.test.InstrumentationTestRunner`。验证下载临时文件可读出完整签名，拒绝损坏文件和包名不符的 APK，再用旧构建号通过 App 下载较新 QA 包，经系统安装器覆盖并核对原日历。
+
+修改更新提示时，在已退出账号的 QA 包运行 `AppUpdatePromptTest#testForegroundSkipAndManualCheck`。测试使用设备回环发布源，覆盖自动提示、跳过后重开、手动找回、更高版本提示及自动检查失败。改动 App 月历点击行为时运行 `AppearanceTest#testDateSelectionAndNavigation`，按实际坐标分别点日号、留白、同日各条事件和「+N」，并从事件色条开始横滑翻月。
 
 发布号和作者归 `contract/v1/release.json`。升级提高 versionCode，保留同一 applicationId 和签名。独立后台会话发布和撤回，成员会话检查和下载；CLI 接入遵循 OpenAPI 的 multipart 和二进制格式。执行 `go test -run 'TestReleaseDistribution|TestMonthPreferences' ./internal/server`，用两个签名相同的 QA 版本在系统安装器确认覆盖安装和数据保留。Web 与安卓「关于」显示版本和作者。农历数字格式另查 2026-11-01（9/23）、跨月与闰月，并在桌面月历核对。
 
@@ -133,6 +145,16 @@ go test -run 'TestSyncPaginationAndAuthority|TestSyncUpgradeAndRecovery' -count=
 
 ## 安卓构建与真机验收
 
+修改桌面组件的点击入口时，在已获组件绑定权限、已退出账号的 QA 包运行 `AppearanceTest#testWidgetOpenSelectsDate`。验证两个组件在有全天日程时均只定位日期，并核对桌面缓存的旧入口、通知编辑和组件新增。
+
+修改组件的事件着色时，用已授予组件绑定权限的小米 8 QA 包运行 `AppearanceTest#testWidgetEventBackgrounds`。在系统组件宿主的同一帧核对同日两条事件的实际底色，并检查月历与近期日程的默认值、事件自选色和日历继承色、标题对比色、保存与取消及按组件开关。用 `AppearanceTest#testDragResizeAndAllDayShiftTitle` 验证班次换行。
+
+桌面实测时，解锁手机并打开已有 QA 月历组件所在的桌面页，向色条用例传入 `-e launcherMonthId <该组件编号>`。用例会在桌面截图中取样同一天的两种色条，结束后恢复该组件的选区及显示设置。
+
+修改月历的今天标记时，开启农历检查中文和数字两种格式。在宽松和紧凑尺寸下，公历日号独占圆角底色，农历和节假日注释均显示在底色外。关闭农历后也要检查日号与相邻日期的对齐。
+
+修改组件换日时运行安卓 QA 的 `WidgetDayTest` 和 `AppearanceTest#testWidgetTodayBadge`，覆盖时区、夏令时、手动翻月、闹钟生命周期和紧凑背景。跨月端到端测试使用专用模拟器，将其本地时间设到指定月份最后一天 23:59:30，并立即运行 `WidgetMidnightHostTest`，传入 `-e widgetMidnightDate YYYY-MM-DD`。月历与近期日程须在原宿主自行换日。小米 8 的 `AppearanceTest#testWidgetSystemThemeSwitch` 可传 `-e miuiDisplaySettings yes`，通过 MIUI 显示设置切换浅深色，并恢复原模式。
+
 桌面进程可能跨版本缓存 TimePin 的资源。组件使用的布局、控件、背景及 provider XML 的既有编号须保留在 `android/app/widget-resource-ids.txt`；新编号从正式 APK 读取。调整组件资源后，在干净构建中执行 `python scripts/verify_widget_resources.py --aapt <SDK中的aapt> <旧版APK> <新版APK>`。使用小米桌面覆盖升级时，保持桌面进程运行，逐页确认月历日期与近期日程的实际文字，核对原组件编号、日历选区和升级后的加载日志。
 
 安卓使用 JDK 17、Android SDK Platform 34 与项目内的 Gradle Wrapper。构建会把仓库里的事件 Schema 打包到 App，并把相同的跨端样例打包到测试 APK。事件及导入改动须在 Go 和真实 Android Room 上运行同一组输入。
@@ -150,6 +172,7 @@ adb shell am instrument -w -e class org.timepin.app.DeviceTest#testPortableContr
 ```sh
 adb shell appwidget grantbind --package org.timepin.app.qa --user 0
 adb shell am instrument -w -e class 'org.timepin.app.AppearanceTest#testSettingsAndWidgets' org.timepin.app.qa.test/android.test.InstrumentationTestRunner
+adb shell am instrument -w -e class 'org.timepin.app.AppearanceTest#testWidgetLayouts' org.timepin.app.qa.test/android.test.InstrumentationTestRunner
 adb shell am instrument -w -e class 'org.timepin.app.AppearanceTest#testDragResizeAndAllDayShiftTitle' org.timepin.app.qa.test/android.test.InstrumentationTestRunner
 adb shell am instrument -w -e class 'org.timepin.app.AppearanceTest#testDateSelectionAndNavigation' org.timepin.app.qa.test/android.test.InstrumentationTestRunner
 ```

@@ -102,8 +102,18 @@ data class DraftChunk(val calendarId: String, val name: String, val role: String
 @Entity(tableName = "system_observations", primaryKeys = ["cal", "externalId"])
 data class SystemObservation(val cal: String, val externalId: String, val fingerprint: ByteArray)
 
+@Entity(tableName = "planner_materials", primaryKeys = ["cal", "kind", "id"])
+data class PlannerMaterial(val cal: String, val kind: String, val id: String, val json: String)
+
 @Dao
 interface Rows {
+    @Query("SELECT * FROM planner_materials WHERE cal=:cal AND kind=:kind ORDER BY id")
+    fun plannerMaterials(cal: String, kind: String): List<PlannerMaterial>
+    @Insert(onConflict = OnConflictStrategy.REPLACE) fun save(material: PlannerMaterial)
+    @Query("DELETE FROM planner_materials WHERE cal=:cal AND kind=:kind AND id=:id")
+    fun removeMaterial(cal: String, kind: String, id: String)
+    @Query("DELETE FROM planner_materials WHERE cal=:cal") fun clearMaterials(cal: String)
+    @Query("SELECT DISTINCT cal FROM planner_materials") fun materialBooks(): List<String>
     @Query("SELECT EXISTS(SELECT 1 FROM system_observations WHERE cal=:id)")
     fun hasSystemObservations(id: String): Boolean
 
@@ -212,8 +222,9 @@ interface Rows {
             Pending::class,
             PendingRef::class,
             SystemObservation::class,
+            PlannerMaterial::class,
         ],
-    version = 3,
+    version = 5,
     exportSchema = false,
 )
 abstract class Store : RoomDatabase() {
@@ -236,6 +247,11 @@ abstract class Store : RoomDatabase() {
 
     fun saveRecord(cal: String, r: JSONObject, source: Long = 0) {
         if (r.optString("calendarId") != cal) r.put("calendarId", cal)
+        // Old servers and compact deletion records omit this field.
+        if (!r.has("addedAt")) {
+            val existing = rows().entry(cal, r.getString("id"))
+            r.put("addedAt", existing?.let { JSONObject(it.json).getLong("addedAt") } ?: reserveAdditions(1))
+        }
         val span = r.optJSONObject("event")?.optJSONObject("span")
         val e = r.optJSONObject("event")
         var lo = span?.optString("start")?.take(10) ?: "0001-01-01"
@@ -274,6 +290,45 @@ abstract class Store : RoomDatabase() {
     }
 
     companion object {
+        private var lastAddition = 0L
+
+        @Synchronized fun reserveAdditions(count: Int): Long {
+            val first = maxOf(System.currentTimeMillis() * 1000, lastAddition + 1)
+            lastAddition = first + count - 1
+            return first
+        }
+
+        // Older Room updates replaced rows. Use original command receipts when available;
+        // replicas with no local receipt keep their first recoverable order until the next pull.
+        val additionMigration = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TEMP TABLE creation_order (cal TEXT, id TEXT, ord INTEGER, PRIMARY KEY(cal,id))")
+                db.query("SELECT rowid,cal,reply FROM receipts ORDER BY rowid").use { rows ->
+                    while (rows.moveToNext()) {
+                        val base = rows.getLong(0) * 8192
+                        val cal = rows.getString(1)
+                        val reply = JSONObject(rows.getString(2))
+                        fun remember(id: String, order: Long) {
+                            db.execSQL("INSERT OR IGNORE INTO creation_order VALUES (?,?,?)", arrayOf(cal,id,order))
+                        }
+                        reply.optJSONObject("record")?.takeIf { it.optLong("version") == 1L }
+                            ?.let { remember(it.getString("id"), base) }
+                        for (item in reply.array("rows").objects()) {
+                            if (item.optString("outcome") == "created" && item.optLong("baseVersion") == 0L)
+                                remember(item.getString("eventId"), base + item.getInt("index"))
+                        }
+                    }
+                }
+                db.query("SELECT e.rowid,e.json,coalesce(c.ord,e.rowid*8192) FROM events e LEFT JOIN creation_order c ON c.cal=e.cal AND c.id=e.id ORDER BY e.rowid").use { rows ->
+                    while (rows.moveToNext()) {
+                        val record = JSONObject(rows.getString(1)).put("addedAt", rows.getLong(2))
+                        db.execSQL("UPDATE events SET json=? WHERE rowid=?", arrayOf(record.toString(),rows.getLong(0)))
+                    }
+                }
+                db.execSQL("DROP TABLE creation_order")
+            }
+        }
+
         val systemImportMigration = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("CREATE TABLE IF NOT EXISTS system_observations (cal TEXT NOT NULL, externalId TEXT NOT NULL, fingerprint BLOB NOT NULL, PRIMARY KEY(cal, externalId))")
@@ -287,6 +342,11 @@ abstract class Store : RoomDatabase() {
         @Volatile private var instance: Store? = null
         val io = Executors.newSingleThreadExecutor()
         val net = Executors.newSingleThreadExecutor()
+        val plannerMigration = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS planner_materials (cal TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL, json TEXT NOT NULL, PRIMARY KEY(cal,kind,id))")
+            }
+        }
 
         fun get(ctx: Context): Store =
             instance
@@ -297,7 +357,7 @@ abstract class Store : RoomDatabase() {
                                 Store::class.java,
                                 "timepin.db",
                             )
-                            .addMigrations(systemImportMigration, replicaMigration)
+                            .addMigrations(systemImportMigration, replicaMigration, additionMigration, plannerMigration)
                             .build()
                             .also { instance = it }
                 }

@@ -2,7 +2,7 @@
 
 TimePin 由 LowValueTarget 开发，项目原创代码和文档采用 [MIT 许可证](./LICENSE)。随软件分发的库、节假日数据及构建工具有各自的[第三方许可声明](./THIRD_PARTY_NOTICES.md)。
 
-[0.15.4 版本说明](./docs/releases/0.15.4.md) · [安卓安装与更新](./docs/android.md#安装与构建)
+[0.16.0 功能说明](./docs/releases/0.16.0.md) · [安卓安装与更新](./docs/android.md#安装与构建)
 
 TimePin 是给家庭和小团队使用的自部署共享日历。一个 Go 进程提供中文 Web 界面和 HTTP API，数据保存在 SQLite 中。可以叠加多本日历、给事件选颜色、安排跨午夜夜班、修改重复日程中的某一次，或批量导入结构化班表。
 
@@ -59,7 +59,7 @@ docker compose up -d --build
 
 从 `/api/v1/openapi.json` 可获取公开 HTTP 契约。JSON CLI 与 MCP 使用同一组日历命令，支持班表预览、按来源更新和按批次撤销。网页可给自动化签发单本或本人所有日历的限权令牌。
 
-实例共用模型默认使用 DeepSeek 的 `deepseek-flash`，支持自定义兼容地址和模型名。部署者在后台设置模型连接和密钥，并逐人授权。普通日历操作和结构化导入不需要模型密钥。[CLI、MCP、DeepSeek 配置和调用示例](./docs/automation.md)
+实例共用模型默认使用 DeepSeek 的 `deepseek-flash`，支持自定义兼容地址和模型名。部署者在后台配置并开启模型后，新注册成员可直接使用。管理员可按账号关闭或重新授予权限。普通日历操作和结构化导入不需要模型密钥。[CLI、MCP、DeepSeek 配置和调用示例](./docs/automation.md)
 
 ## 单机运行
 

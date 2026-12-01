@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 
 const maxAPK = 64 << 20
 const releaseChunk = 128 << 10
+const maxReleaseNotes = 4096
 const apkMedia = "application/vnd.android.package-archive"
 const releaseFields = "package,code,name,notes,sha256,bytes,created,published"
 
@@ -128,18 +130,15 @@ func (a *App) publishRelease(w http.ResponseWriter, r *http.Request) (any, error
 			}
 			v.Bytes = n
 		case "notes":
-			b, e := io.ReadAll(io.LimitReader(part, 4097))
+			v.Notes, e = readReleaseNotes(part)
 			if e != nil {
 				return nil, e
 			}
-			if len(b) > 4096 || !utf8.Valid(b) {
-				return nil, invalid("更新说明最多 4096 字节")
-			}
-			v.Notes = strings.TrimSpace(string(b))
 		default:
 			return nil, invalid("未知上传字段")
 		}
 	}
+	useBundledNotes := v.Notes == ""
 	if e = readAPKIdentity(f, &v); e != nil {
 		return nil, e
 	}
@@ -156,7 +155,8 @@ func (a *App) publishRelease(w http.ResponseWriter, r *http.Request) (any, error
 		}
 		old, e := scanRelease(tx.QueryRow("SELECT "+releaseFields+" FROM android_releases WHERE package=? AND code=?", v.Package, v.Code))
 		if e == nil {
-			if old.SHA == v.SHA && old.Notes == v.Notes {
+			// A previous server may have published these same bytes without reading bundled notes.
+			if old.SHA == v.SHA && (old.Notes == v.Notes || (useBundledNotes && old.Notes == "")) {
 				return old, nil
 			}
 			return nil, problem{409, "此版本号已发布，请提高 versionCode 再发布"}
@@ -180,6 +180,17 @@ func (a *App) publishRelease(w http.ResponseWriter, r *http.Request) (any, error
 		}
 		return v, releaseAudit(tx, admin, "instance.releasePublish", v)
 	})
+}
+
+func readReleaseNotes(r io.Reader) (string, error) {
+	b, err := io.ReadAll(io.LimitReader(r, maxReleaseNotes+1))
+	if err != nil {
+		return "", invalid("无法读取更新说明")
+	}
+	if len(b) > maxReleaseNotes || !utf8.Valid(b) {
+		return "", invalid("更新说明须为 UTF-8 文本，最多 4096 字节")
+	}
+	return strings.TrimSpace(string(b)), nil
 }
 
 func readAPKIdentity(f *os.File, v *androidRelease) error {
@@ -212,7 +223,19 @@ func readAPKIdentity(f *os.File, v *androidRelease) error {
 		return invalidAPK
 	}
 	v.Package, v.Code, v.Name = id.Package, id.Code, id.Name
-	return nil
+	if v.Notes != "" {
+		return nil
+	}
+	notes, err := z.Open("assets/timepin-release-notes.txt")
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil // Older packages only contain version metadata.
+	}
+	if err != nil {
+		return invalidAPK
+	}
+	defer notes.Close()
+	v.Notes, err = readReleaseNotes(notes)
+	return err
 }
 func releaseAudit(tx *sql.Tx, u viewer, op string, v androidRelease) error {
 	return auditChange(tx, u, management{Op: op, Target: v.Package, Subject: fmt.Sprintf("%s (%d)", v.Name, v.Code)})

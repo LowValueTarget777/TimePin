@@ -189,11 +189,30 @@ def measure(url, state_path):
     if ([r["outcome"] for r in restored.get("undo", [])] != ["restored"]
             or client.request("commands", undo) != restored):
         raise ValueError("incorrect undo or replay")
+    # Do not include the first query in the warm samples. Search the complete
+    # history for a single match and for a miss, with the same index and RPC.
+    workspace = {}
+    for label, query, expected in (
+        ("activity", {"op": "activity.list"}, 50),
+        ("searchOne", {"op": "event.search", "text": "历史排班 99999"}, 1),
+        ("searchMiss", {"op": "event.search", "text": "未命中"}, 0),
+    ):
+        samples_ws = []
+        for _ in range(11):
+            started_ws = time.perf_counter()
+            reply = client.request("workspace", dict(query, calendarId=calendar))
+            samples_ws.append((time.perf_counter() - started_ws) * 1000)
+            if len(reply["items"]) != expected:
+                raise ValueError(f"incorrect {label} result count")
+        workspace[label + "MedianMs"] = round(statistics.median(samples_ws[1:]), 3)
+        workspace[label + "MaxMs"] = round(max(samples_ws[1:]), 3)
     return {
         "users": 20,
         "historyEvents": 100_000,
         "visibleOccurrences": 30,
         "samples": len(warm),
+        "workspaceWarmSamples": 10,
+        **workspace,
         "firstQueryMs": round(samples[0], 3),
         "medianMs": round(statistics.median(warm), 3),
         "p95Ms": round(warm[math.ceil(0.95 * len(warm)) - 1], 3),

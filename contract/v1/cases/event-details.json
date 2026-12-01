@@ -1,0 +1,219 @@
+{
+  "calendar": {
+    "id": "work",
+    "ownerKind": "group",
+    "ownerId": "team",
+    "color": "#336699"
+  },
+  "actors": {
+    "editor": {
+      "id": "editor",
+      "role": "editor"
+    }
+  },
+  "steps": [
+    {
+      "as": "editor",
+      "command": {
+        "v": 1,
+        "op": "event.create",
+        "calendarId": "work",
+        "eventId": "a",
+        "operationId": "normal",
+        "addedAt": 1,
+        "event": {
+          "title": "晨会",
+          "span": {
+            "kind": "date",
+            "start": "2026-12-01",
+            "end": "2026-12-02"
+          }
+        }
+      },
+      "expect": {
+        "code": "ok"
+      }
+    },
+    {
+      "as": "editor",
+      "command": {
+        "v": 1,
+        "op": "event.create",
+        "calendarId": "work",
+        "eventId": "b",
+        "operationId": "pin",
+        "addedAt": 2,
+        "event": {
+          "title": "交接",
+          "span": {
+            "kind": "date",
+            "start": "2026-12-01",
+            "end": "2026-12-02"
+          },
+          "pinned": true,
+          "countdown": true,
+          "location": "会议室",
+          "notes": "带工牌",
+          "url": "https://example.org/agenda",
+          "labelId": "handover",
+          "checklist": [
+            {
+              "text": "带钥匙",
+              "done": false
+            }
+          ],
+          "reminderMinutes": []
+        }
+      },
+      "expect": {
+        "code": "ok",
+        "record": {
+          "event": {
+            "reminderMinutes": [],
+            "checklist": [
+              {
+                "text": "带钥匙",
+                "done": false
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "as": "editor",
+      "command": {
+        "v": 1,
+        "op": "event.query",
+        "calendarId": "work",
+        "window": {
+          "start": "2026-12-01",
+          "end": "2026-12-02",
+          "zone": "Asia/Shanghai"
+        }
+      },
+      "expect": {
+        "code": "ok",
+        "occurrences": [
+          {
+            "eventId": "b",
+            "pinned": true,
+            "countdown": true,
+            "labelId": "handover",
+            "reminderMinutes": []
+          },
+          {
+            "eventId": "a"
+          }
+        ]
+      }
+    },
+    {
+      "as": "editor",
+      "command": {
+        "v": 1,
+        "op": "event.replace",
+        "calendarId": "work",
+        "eventId": "b",
+        "operationId": "invalid-offset",
+        "baseVersion": 1,
+        "event": {
+          "title": "交接",
+          "span": {
+            "kind": "date",
+            "start": "2026-12-01",
+            "end": "2026-12-02"
+          },
+          "reminderMinutes": [
+            15,
+            15
+          ]
+        }
+      },
+      "expect": {
+        "code": "invalid"
+      }
+    },
+    {
+      "as": "editor",
+      "command": {
+        "v": 1,
+        "op": "event.replace",
+        "calendarId": "work",
+        "eventId": "b",
+        "baseVersion": 1,
+        "operationId": "legacy-edit",
+        "event": {
+          "title": "旧版修改",
+          "span": {
+            "kind": "date",
+            "start": "2026-12-01",
+            "end": "2026-12-02"
+          }
+        }
+      },
+      "expect": {
+        "code": "ok",
+        "record": {
+          "event": {
+            "location": "会议室",
+            "pinned": true,
+            "reminderMinutes": []
+          }
+        }
+      }
+    },
+    {
+      "as": "editor",
+      "command": {
+        "v": 1,
+        "op": "event.replace",
+        "calendarId": "work",
+        "eventId": "b",
+        "baseVersion": 2,
+        "operationId": "clear-new",
+        "event": {
+          "title": "旧版修改",
+          "span": {
+            "kind": "date",
+            "start": "2026-12-01",
+            "end": "2026-12-02"
+          },
+          "detailsVersion": 1
+        }
+      },
+      "expect": {
+        "code": "ok",
+        "record": {
+          "event": {
+            "detailsVersion": 1
+          }
+        }
+      }
+    },
+    {
+      "as": "editor",
+      "command": {
+        "v": 1,
+        "op": "event.query",
+        "calendarId": "work",
+        "window": {
+          "start": "2026-12-01",
+          "end": "2026-12-02",
+          "zone": "Asia/Shanghai"
+        }
+      },
+      "expect": {
+        "code": "ok",
+        "occurrences": [
+          {
+            "eventId": "a"
+          },
+          {
+            "eventId": "b"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -12,8 +12,18 @@ def main():
     parser.add_argument("apk", nargs="+", type=Path)
     args = parser.parse_args()
     baseline = Path(__file__).resolve().parents[1] / "android/app/widget-resource-ids.txt"
-    expected = dict(line.split(" = ") for line in baseline.read_text().splitlines())
+    entries = []
+    since = 1
+    for line in baseline.read_text().splitlines():
+        if line.startswith("# since versionCode "):
+            since = int(line.split()[-1])
+        else:
+            name, value = line.split(" = ")
+            entries.append((since, name, value))
     for apk in args.apk:
+        manifest = subprocess.check_output([args.aapt, "dump", "badging", str(apk)])
+        version = int(re.search(rb"versionCode='(\d+)'", manifest)[1])
+        expected = {name: value for since, name, value in entries if since <= version}
         dump = subprocess.check_output([args.aapt, "dump", "resources", str(apk)]).decode(
             "utf-8", errors="replace"
         )

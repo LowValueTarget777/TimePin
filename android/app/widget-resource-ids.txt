@@ -53,3 +53,38 @@ style/WidgetDay = 0x7f06000b
 style/WidgetMiniControl = 0x7f06000c
 xml/agenda_widget = 0x7f070000
 xml/month_widget = 0x7f070001
+# since versionCode 24
+drawable/widget_clear = 0x7f020023
+layout/widget_system_night = 0x7f04000a
+layout/widget_system_night_mini = 0x7f04000b
+# since versionCode 27
+dimen/widget_day_inset = 0x7f050001
+id/day_column_0 = 0x7f030018
+id/day_column_1 = 0x7f030019
+id/day_column_2 = 0x7f03001a
+id/day_column_3 = 0x7f03001b
+id/day_column_4 = 0x7f03001c
+id/day_column_5 = 0x7f03001d
+id/day_column_6 = 0x7f03001e
+id/event_fill = 0x7f03001f
+id/focus_fill = 0x7f030020
+layout/widget_event_label = 0x7f04000c
+layout/widget_week_events = 0x7f04000d
+style/WidgetDayColumn = 0x7f06000d
+style/WidgetDayNumber = 0x7f06000e
+style/WidgetEventFill = 0x7f06000f
+# since versionCode 29
+drawable/widget_event_outline = 0x7f020024
+style/WidgetEventRow = 0x7f060010
+# since versionCode 31
+id/date_header_0 = 0x7f030021
+id/date_header_1 = 0x7f030022
+id/date_header_2 = 0x7f030023
+id/date_header_3 = 0x7f030024
+id/date_header_4 = 0x7f030025
+id/date_header_5 = 0x7f030026
+id/date_header_6 = 0x7f030027
+id/widget_day_note = 0x7f030028
+layout/widget_day_note = 0x7f04000e
+layout/widget_week_today = 0x7f04000f
+style/WidgetDateHeader = 0x7f060011

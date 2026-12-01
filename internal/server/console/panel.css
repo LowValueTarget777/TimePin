@@ -422,6 +422,30 @@ td button,
 .audit-copy strong {
   font-size: 14px;
 }
+.release-record {
+  padding: 14px 0;
+  border-top: 1px solid var(--hair);
+}
+.release-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.release-head .audit-copy {
+  flex: 1 1 10rem;
+}
+.release-notes {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.release-hint {
+  color: var(--muted);
+  font-size: 12px;
+}
 .audit-line time {
   margin-left: auto;
   white-space: nowrap;

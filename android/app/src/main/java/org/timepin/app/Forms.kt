@@ -33,9 +33,11 @@ fun MainActivity.form(
     return dialog
 }
 
-fun MainActivity.editEvent(cal: String? = null, eventId: String? = null) {
-    fun open(b: Book, r: JSONObject?) {
-        val old = r?.optJSONObject("event")
+fun MainActivity.editEvent(cal: String? = null, eventId: String? = null, occurrence:String?=null) {
+    fun open(b: Book, r: JSONObject?, scope:String="series") {
+        val stored = r?.optJSONObject("event")
+        val old = if(scope=="following" && stored!=null && occurrence!=null)
+            occurrenceDraft(stored,LocalDate.parse(occurrence)) else stored
         val span = old?.getJSONObject("span")
         val initialZone =
             ZoneId.of(
@@ -43,6 +45,7 @@ fun MainActivity.editEvent(cal: String? = null, eventId: String? = null) {
             )
         val form = padded()
         form.addView(text(b.name, 13, muted))
+        if(old?.optBoolean("countdown")==true && span!=null) form.addView(text(plannerDayCount(Span.read(span)),14,green))
         val title = field("事件标题", old?.optString("title") ?: "")
         form.addView(title)
         val all =
@@ -132,7 +135,7 @@ fun MainActivity.editEvent(cal: String? = null, eventId: String? = null) {
                     }
                 sw.contentDescription = if (c == "") "跟随日历颜色" else c
                 sw.setTextColor(-1)
-                sw.background = shape(android.graphics.Color.parseColor(c.ifEmpty { b.color }), 14)
+                sw.background = solidShape(android.graphics.Color.parseColor(c.ifEmpty { b.color }), 14)
                 sw.minHeight = 0
                 colors.addView(
                     sw,
@@ -165,24 +168,42 @@ fun MainActivity.editEvent(cal: String? = null, eventId: String? = null) {
                 .coerceAtLeast(0)
         )
         form.addView(repeat)
+        val ordinal = calendarSpinner().apply {
+            contentDescription = "每月重复方式"
+            adapter=ArrayAdapter(this@editEvent, android.R.layout.simple_spinner_dropdown_item,
+                listOf("每月同一日号","每月第几个星期几（按开始日期）","每月最后一个星期几（按开始日期）"))
+            setSelection(when(old?.optJSONObject("repeat")?.optInt("weekOrdinal") ?: 0) { -1->2; 0->0; else->1 })
+        }
+        form.addView(ordinal)
+        fun updateRepeat() { ordinal.visibility = if(rules[repeat.selectedItemPosition]=="monthly") View.VISIBLE else View.GONE }
+        updateRepeat()
+        repeat.onItemSelectedListener = object:AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent:AdapterView<*>?) {}
+            override fun onItemSelected(parent:AdapterView<*>?, view:View?, position:Int, id:Long) = updateRepeat()
+        }
         val readOnly =
             b.role == "reader" ||
                 (b.role == "contributor" && r != null && r.optString("creatorId") != b.user)
-        if (readOnly) {
-            calendarDialog()
-                .setTitle(old?.optString("title"))
-                .setMessage((span?.optString("start") ?: "") + " — " + span?.optString("end"))
-                .setPositiveButton("关闭", null)
-                .show()
+        if (readOnly && r != null) {
+            planner.readOnly(b, r)
             return
         }
+        val exceptionCount=old?.optJSONArray("exceptions")?.length() ?: 0
+        val clearExceptions=if(scope=="series" && exceptionCount>0) CheckBox(this).apply {
+            text="清除已有的 $exceptionCount 个单次改期或取消"
+            setTextColor(ink)
+            form.addView(this)
+        } else null
+        val details = PlannerEventFields(this, b, old) { tint -> color = tint; swatches() }
+        form.addView(button("地点、标签与更多设置") { details.open() })
+        if (r != null) form.addView(button("讨论、参与和复制") { planner.eventActions(b, r) })
         var del: TextView? = null
         if (r != null) {
             del = button("删除事件") {}
             form.addView(del)
         }
         val dialog =
-            form(if (r == null) "新增日程" else "编辑日程", form, "保存") { dlg ->
+            form(if (r == null) "新增日程" else if(scope=="following") "编辑本次及以后" else "编辑日程", form, "保存") { dlg ->
                 val a = LocalDate.parse(start.first.text.toString())
                 val z = LocalDate.parse(end.first.text.toString())
                 val zone = ZoneId.of(zones[zonePicker.selectedItemPosition])
@@ -199,13 +220,27 @@ fun MainActivity.editEvent(cal: String? = null, eventId: String? = null) {
                         .put("title", title.text.toString())
                         .put("span", s.json())
                         .put("color", color)
+                details.applyTo(event)
                 val rule = rules[repeat.selectedItemPosition]
+                if(clearExceptions?.isChecked==true) event.remove("exceptions")
                 if (rule != old?.optJSONObject("repeat")?.optString("frequency").orEmpty()) {
-                    event.remove("exceptions")
+                    require(rule.isNotEmpty() || event.array("exceptions").length()==0) { "取消重复前，请先确认清除单次改期或取消。" }
                     event.put(
                         "repeat",
                         if (rule == "") null else obj("frequency" to rule, "interval" to 1),
                     )
+                }
+                event.optJSONObject("repeat")?.let { pattern ->
+                    val ord = if(rule!="monthly") null else when(ordinal.selectedItemPosition) {
+                        1 -> (a.dayOfMonth-1)/7+1
+                        2 -> { require(a.plusWeeks(1).month!=a.month) { "开始日期须是当月最后一个对应星期几" }; -1 }
+                        else -> if ((old?.optJSONObject("repeat")?.optInt("weekOrdinal") ?: 0) != 0) 0 else null
+                    }
+                    pattern.put("weekOrdinal",ord)
+                }
+                if (scope=="following" && r!=null) {
+                    planner.split(b,r,requireNotNull(occurrence),event) { dlg.dismiss() }
+                    return@form
                 }
                 val op = if (r == null) "event.create" else "event.replace"
                 execute(
@@ -228,9 +263,13 @@ fun MainActivity.editEvent(cal: String? = null, eventId: String? = null) {
         if (del != null && r != null)
             del.setOnClickListener {
                 calendarDialog()
-                    .setMessage("删除「" + old?.optString("title") + "」？")
+                    .setMessage((if(scope=="following") "取消本次及以后的「" else "删除「") + old?.optString("title") + "」？")
                     .setNegativeButton("保留", null)
                     .setPositiveButton("删除") { _, _ ->
+                        if(scope=="following") {
+                            planner.split(b,r,requireNotNull(occurrence),null) { dialog.dismiss() }
+                            return@setPositiveButton
+                        }
                         execute(
                             b,
                             obj(
@@ -263,7 +302,18 @@ fun MainActivity.editEvent(cal: String? = null, eventId: String? = null) {
                     ?: error("事件已删除")
             }
         ) {
-            open(b, it)
+            val raw=it.getJSONObject("event")
+            if (occurrence!=null && raw.has("repeat") && b.role!="reader" &&
+                (b.role!="contributor" || it.optString("creatorId")==b.user)) {
+                val record=it
+                calendarDialog().setTitle("编辑重复日程").setItems(arrayOf("仅本次改期或取消","本次及以后","整个系列")) { _,i ->
+                    when(i) {
+                        0 -> planner.singleOccurrence(b,record,LocalDate.parse(occurrence))
+                        1 -> open(b,record,"following")
+                        else -> open(b,record)
+                    }
+                }.show()
+            } else open(b,it)
         }
 }
 
@@ -276,7 +326,7 @@ fun MainActivity.settings(): View {
             clipToOutline = true
         }
     v.addView(card, -1, -2)
-    fun item(s: String, icon: Int = group.symbol, act: () -> Unit) {
+    fun item(s: String, icon: Int = group.symbol, act: () -> Unit): View {
         if (card.childCount > 0)
             card.addView(
                 View(this).apply { setBackgroundColor(blend(panel, muted, .16f)) },
@@ -285,7 +335,7 @@ fun MainActivity.settings(): View {
                     marginEnd = dp(15)
                 },
             )
-        card.addView(settingRow(s, icon, groupInk(group), action = act))
+        return settingRow(s, icon, groupInk(group), action = act).also { card.addView(it) }
     }
     when (group) {
         SettingGroup.ABOUT -> return updates.page()
@@ -302,8 +352,8 @@ fun MainActivity.settings(): View {
                 item("允许读取系统日历") { requestAutomaticCalendarAccess() }
             item("识别手机系统日历") { detectCalendars() }
         }
-        SettingGroup.DISPLAY -> monthSettings(card, ::item)
-        SettingGroup.REMINDERS -> reminderSettings(::item)
+        SettingGroup.DISPLAY -> monthSettings(::item)
+        SettingGroup.REMINDERS -> reminderSettings { label, icon, action -> item(label, icon, action) }
         SettingGroup.CONNECTION -> return accountPage()
         SettingGroup.MODEL -> {
             item("配置个人模型", R.drawable.ic_key) {
@@ -331,10 +381,12 @@ internal fun MainActivity.pinCalendarWidget(month: Boolean) {
 fun MainActivity.chooseTheme() {
     val modes = mutableListOf("system" to "跟随系统", "dark" to "深色", "light" to "浅色")
     modes.add("frost" to "雾光 · 毛玻璃")
+    modes.add("glass" to "透明玻璃")
     calendarDialog()
         .setItems(modes.map { it.second }.toTypedArray()) { _, i ->
-            prefs.edit().putString("theme", modes[i].first).apply()
-            recreate()
+            work(fn = {
+                DeviceCommands(this).run("background.update",obj("theme" to modes[i].first))
+            }) {}
         }
         .show()
 }

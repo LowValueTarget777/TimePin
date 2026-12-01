@@ -11,18 +11,26 @@ import {
   pair,
   form,
   modal,
+  local,
   plus,
   zone,
   tint,
-  message,
 } from "./ui.js";
+import { appendActions, richFields } from "./event-collaboration.js";
+import { writeWorkspace } from "./workspace.js";
 const parts = new Map();
 const frequentZones = new Map([
-  ["Asia/Shanghai", "中国标准时间"], ["Asia/Hong_Kong", "香港"],
-  ["Asia/Taipei", "台北"], ["Asia/Tokyo", "东京"], ["Asia/Singapore", "新加坡"],
-  ["Europe/London", "伦敦"], ["Europe/Paris", "巴黎"],
-  ["America/New_York", "纽约"], ["America/Los_Angeles", "洛杉矶"],
-  ["Australia/Sydney", "悉尼"], ["UTC", "协调世界时"],
+  ["Asia/Shanghai", "中国标准时间"],
+  ["Asia/Hong_Kong", "香港"],
+  ["Asia/Taipei", "台北"],
+  ["Asia/Tokyo", "东京"],
+  ["Asia/Singapore", "新加坡"],
+  ["Europe/London", "伦敦"],
+  ["Europe/Paris", "巴黎"],
+  ["America/New_York", "纽约"],
+  ["America/Los_Angeles", "洛杉矶"],
+  ["Australia/Sydney", "悉尼"],
+  ["UTC", "协调世界时"],
 ]);
 function timeZoneSelect(current) {
   const picker = select([]);
@@ -43,9 +51,14 @@ function timeZoneSelect(current) {
   return picker;
 }
 const eventPalette = [
-  ["松绿", "#31866b"], ["湖蓝", "#337fb5"], ["靛蓝", "#5968b3"],
-  ["紫藤", "#9064a9"], ["玫红", "#c75579"], ["珊瑚", "#d76443"],
-  ["琥珀", "#e29328"], ["石板灰", "#697882"],
+  ["松绿", "#31866b"],
+  ["湖蓝", "#337fb5"],
+  ["靛蓝", "#5968b3"],
+  ["紫藤", "#9064a9"],
+  ["玫红", "#c75579"],
+  ["珊瑚", "#d76443"],
+  ["琥珀", "#e29328"],
+  ["石板灰", "#697882"],
 ];
 function eventColors(initial, calendarColor) {
   let value = initial || "";
@@ -56,7 +69,10 @@ function eventColors(initial, calendarColor) {
   inherit.prepend(dot);
   const colors = el("div", undefined, "color-options");
   const swatches = eventPalette.map(([name, hex]) => {
-    const button = tint(action("", () => update(hex), "color-swatch"), hex);
+    const button = tint(
+      action("", () => update(hex), "color-swatch"),
+      hex,
+    );
     button.title = name;
     button.setAttribute("aria-label", name);
     colors.append(button);
@@ -72,15 +88,21 @@ function eventColors(initial, calendarColor) {
     custom.value = value || calendarColor();
     inherit.setAttribute("aria-pressed", String(!value));
     swatches.forEach((button, i) =>
-      button.setAttribute("aria-pressed", String(eventPalette[i][1] === value)));
+      button.setAttribute("aria-pressed", String(eventPalette[i][1] === value)),
+    );
   }
   const controls = el("div", undefined, "color-controls");
   controls.append(inherit, customField);
   box.append(controls, colors);
   update(value);
-  return { box, selected: () => value, refresh: () => update(value) };
+  return {
+    box,
+    selected: () => value,
+    select: update,
+    refresh: () => update(value),
+  };
 }
-function localStamp(instant, tz) {
+export function localStamp(instant, tz) {
   if (!parts.has(tz))
     parts.set(
       tz,
@@ -97,7 +119,7 @@ function localStamp(instant, tz) {
     );
   return parts.get(tz).format(instant).replace(" ", "T");
 }
-function toZoned(value, tz, original) {
+export function toZoned(value, tz, original) {
   if (!value) throw Error("请填写起止时间");
   const wall = value.length === 16 ? value + ":00" : value;
   const nominal = Date.parse(wall + "Z");
@@ -127,7 +149,14 @@ function toZoned(value, tz, original) {
   }
   throw Error("该时区不存在这个当地时刻，请调整时间");
 }
-export async function eventEditor(state, refresh, date, item, one = false) {
+export async function eventEditor(
+  state,
+  refresh,
+  date,
+  item,
+  one = false,
+  following = false,
+) {
   const writable = state.calendars.filter((c) => c.role !== "reader"),
     cal = item ? state.calendars.find((c) => c.id === item.calendarId) : null;
   let record;
@@ -151,11 +180,13 @@ export async function eventEditor(state, refresh, date, item, one = false) {
   const body = modal(
     !item
       ? "新建日程"
-      : one
-        ? "修改这一次"
-        : editable
-          ? "编辑日程"
-          : "日程详情",
+      : following
+        ? "修改本次及以后"
+        : one
+          ? "修改这一次"
+          : editable
+            ? "编辑日程"
+            : "日程详情",
   );
   if (!editable) {
     if (!item) {
@@ -168,9 +199,13 @@ export async function eventEditor(state, refresh, date, item, one = false) {
       el("p", item.span.start + " — " + item.span.end),
       el("p", item.span.zone || "全天", "subtle"),
     );
+    if (record)
+      appendActions(body, state, cal, record, item, refresh, date, false, () =>
+        eventEditor(state, refresh, date, item),
+      );
     return;
   }
-  const span = one ? item.span : event?.span;
+  const span = one || following ? item.span : event?.span;
   const calSel = select(
     writable.map((c) => [c.id, c.name]),
     cal?.id || writable.find((c) => c.visible)?.id || writable[0].id,
@@ -212,9 +247,15 @@ export async function eventEditor(state, refresh, date, item, one = false) {
   renderDates(true);
   kind.onchange = () => renderDates(false);
   start.required = end.required = true;
-  const colors = eventColors(event?.color, () =>
-    writable.find((c) => c.id === calSel.value).color);
-  calSel.onchange = colors.refresh;
+  const colors = eventColors(
+    event?.color,
+    () => writable.find((c) => c.id === calSel.value).color,
+  );
+  const extras = richFields(event || {}, () => calSel.value, colors.select);
+  calSel.onchange = () => {
+    colors.refresh();
+    extras.calendarChanged();
+  };
   const rep = select(
     [
       ["", "不重复"],
@@ -233,9 +274,41 @@ export async function eventEditor(state, refresh, date, item, one = false) {
     field("每隔几个周期", interval),
     field("截止日期（可选）", until),
   );
-  repeatFields.hidden = !rep.value;
-  rep.onchange = () => (repeatFields.hidden = !rep.value);
+  const pattern = select(
+    [
+      ["date", "按日期"],
+      ["nth", "按第几个星期"],
+      ["last", "按最后一个星期"],
+    ],
+    event?.repeat?.weekOrdinal === -1
+      ? "last"
+      : event?.repeat?.weekOrdinal
+        ? "nth"
+        : "date",
+  );
+  const patternField = field("每月重复方式", pattern);
+  function updatePattern() {
+    repeatFields.hidden = !rep.value;
+    patternField.hidden = rep.value !== "monthly";
+    if (!start.value) return;
+    const first = start.value.slice(0, 10),
+      weeks = Math.ceil(Number(first.slice(8)) / 7);
+    const weekday = "日一二三四五六"[local(first).getDay()];
+    pattern.options[1].textContent = "每月第 " + weeks + " 个星期" + weekday;
+    pattern.options[2].textContent = "每月最后一个星期" + weekday;
+    pattern.options[2].disabled =
+      plus(first, 7).slice(0, 7) === first.slice(0, 7);
+    if (pattern.options[2].disabled && pattern.value === "last")
+      pattern.value = "nth";
+  }
+  start.oninput = rep.onchange = updatePattern;
+  kind.onchange = () => {
+    renderDates(false);
+    updatePattern();
+  };
+  updatePattern();
   const attendees = input("text", (event?.participants || []).join(", "));
+  const clearExceptions = input("checkbox");
   const eventId = record?.id || "e-" + uid();
   let previous = "",
     operationId = "";
@@ -267,11 +340,21 @@ export async function eventEditor(state, refresh, date, item, one = false) {
       colors.box,
       field("重复", rep),
       repeatFields,
+      patternField,
       field("参与人编号（逗号分隔，可选）", attendees),
+      extras.details,
     );
+  if (!one && !following && event?.exceptions?.length) {
+    fields.push(
+      field(
+        "清除已有的 " + event.exceptions.length + " 个单次例外",
+        clearExceptions,
+      ),
+    );
+  }
   body.append(
     form(
-      item ? "保存修改" : "创建日程",
+      following ? "保存本次及以后" : item ? "保存修改" : "创建日程",
       async () => {
         const value =
           kind.value === "date"
@@ -286,6 +369,7 @@ export async function eventEditor(state, refresh, date, item, one = false) {
           ? { ...event, exceptions: exceptions({ on: item.on, move: value }) }
           : { title: title.value.trim(), span: value };
         if (!one) {
+          Object.assign(updated, extras.values(), { detailsVersion: 1 });
           if (colors.selected()) updated.color = colors.selected();
           if (attendees.value.trim())
             updated.participants = attendees.value
@@ -298,9 +382,33 @@ export async function eventEditor(state, refresh, date, item, one = false) {
               interval: Number(interval.value),
             };
             if (until.value) updated.repeat.until = until.value;
-            if (event?.exceptions?.length)
+            if (rep.value === "monthly" && pattern.value !== "date") {
+              updated.repeat.weekOrdinal =
+                pattern.value === "last"
+                  ? -1
+                  : Math.ceil(Number(start.value.slice(8, 10)) / 7);
+            } else if (rep.value === "monthly" && event?.repeat?.weekOrdinal) {
+              updated.repeat.weekOrdinal = 0;
+            }
+            if (
+              !following &&
+              !clearExceptions.checked &&
+              event?.exceptions?.length
+            )
               updated.exceptions = event.exceptions;
           }
+        }
+        if (following) {
+          await writeWorkspace(state.user, "event.split", {
+            eventId,
+            calendarId: cal.id,
+            baseVersion: record.version,
+            on: item.on,
+            event: updated,
+          });
+          $("dialog").close();
+          await refresh();
+          return;
         }
         await save(item ? "event.replace" : "event.create", {
           event: updated,
@@ -310,7 +418,10 @@ export async function eventEditor(state, refresh, date, item, one = false) {
       ...fields,
     ),
   );
-  if (item && !one) {
+  if (item && !one && !following) {
+    appendActions(body, state, cal, record, item, refresh, date, true, () =>
+      eventEditor(state, refresh, date, item),
+    );
     const tools = row(
       action(
         event?.repeat ? "删除整个系列" : "删除日程",
@@ -330,6 +441,21 @@ export async function eventEditor(state, refresh, date, item, one = false) {
         action("只改这一次", () =>
           eventEditor(state, refresh, date, item, true),
         ),
+        action("修改本次及以后", () =>
+          eventEditor(state, refresh, date, item, false, true),
+        ),
+        action("取消本次及以后", async () => {
+          if (!confirm("取消 " + item.on + " 起的全部重复日程？")) return;
+          await writeWorkspace(state.user, "event.split", {
+            calendarId: cal.id,
+            eventId,
+            baseVersion: record.version,
+            on: item.on,
+            cancel: true,
+          });
+          $("dialog").close();
+          await refresh();
+        }),
         action("取消这一次", async () => {
           if (confirm("取消选中的这一次日程？"))
             await save("event.replace", {
@@ -348,3 +474,84 @@ export async function eventEditor(state, refresh, date, item, one = false) {
     body.append(tools);
   }
 }
+
+export async function dropEvent(state, item, destination, refresh) {
+  const book = state.calendars.find((c) => c.id === item.calendarId);
+  if (!book || book.role === "reader") return;
+  const record = (
+    await command({
+      op: "event.get",
+      calendarId: book.id,
+      eventId: item.eventId,
+    })
+  ).record;
+  const allowed =
+    book.role !== "contributor" || record.creatorId === state.user.id;
+  if (record.deleted || record.version !== item.version)
+    throw Error("日程已变化，请刷新后再移动");
+  const body = modal("将日程放到 " + destination),
+    auth = {
+      eventId: record.id,
+      calendarId: book.id,
+      baseVersion: record.version,
+    };
+  const span = item.span,
+    source =
+      span.kind === "date" ? span.start : dayInZone(span.start, span.zone);
+  const distance = Math.round(
+    (Date.parse(destination) - Date.parse(source)) / 86400000,
+  );
+  function shifted(value) {
+    if (span.kind === "date") return plus(value, distance);
+    const wall = localStamp(new Date(value), span.zone);
+    return toZoned(
+      plus(wall.slice(0, 10), distance) + wall.slice(10),
+      span.zone,
+      value,
+    );
+  }
+  body.append(el("p", record.event.title));
+  const actions = row(),
+    operationId = uid();
+  if (allowed)
+    actions.append(
+      action(
+        record.event.repeat ? "只移动这一次" : "移动日程",
+        async () => {
+          const move = {
+            ...span,
+            start: shifted(span.start),
+            end: shifted(span.end),
+          };
+          const event = record.event.repeat
+            ? {
+                ...record.event,
+                exceptions: [
+                  ...(record.event.exceptions || []).filter(
+                    (x) => x.on !== item.on,
+                  ),
+                  { on: item.on, move },
+                ],
+              }
+            : { ...record.event, span: move };
+          await command({ op: "event.replace", operationId, ...auth, event });
+          $("dialog").close();
+          await refresh();
+        },
+        "primary",
+      ),
+    );
+  if (!record.event.repeat)
+    actions.append(
+      action("复制一份", async () => {
+        await writeWorkspace(state.user, "event.copy", {
+          ...auth,
+          dates: [destination],
+        });
+        $("dialog").close();
+        await refresh();
+      }),
+    );
+  body.append(actions);
+}
+const dayInZone = (value, tz) => localStamp(new Date(value), tz).slice(0, 10);

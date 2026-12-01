@@ -39,6 +39,18 @@ func (r Repeat) slot(first time.Time, index int) (time.Time, bool) {
 		months *= 12
 	}
 	target := time.Date(first.Year(), first.Month()+time.Month(months), 1, 0, 0, 0, 0, time.UTC)
+	if r.WeekOrdinal != nil && *r.WeekOrdinal != 0 {
+		if *r.WeekOrdinal == -1 {
+			last := target.AddDate(0, 1, -1)
+			return last.AddDate(0, 0, -(int(last.Weekday()-first.Weekday())+7)%7), true
+		}
+		offset := (int(first.Weekday()-target.Weekday())+7)%7 + 7*(*r.WeekOrdinal-1)
+		d := target.AddDate(0, 0, offset)
+		if d.Month() != target.Month() {
+			return target, false
+		}
+		return d, true
+	}
 	d := target.AddDate(0, 0, first.Day()-1)
 	if d.Month() != target.Month() {
 		return target, false
@@ -93,6 +105,23 @@ func (s Span) at(b bounds, d time.Time) (Span, bool) {
 	return Span{Kind: "timed", Start: a.Format(time.RFC3339), End: end.Format(time.RFC3339), Zone: s.Zone}, true
 }
 
+// OnDate preserves the event's civil duration and original wall-clock times.
+func (s Span) OnDate(value string) (Span, error) {
+	b, err := s.bounds()
+	if err != nil {
+		return Span{}, err
+	}
+	d, err := date(value)
+	if err != nil {
+		return Span{}, err
+	}
+	shifted, ok := s.at(b, d)
+	if !ok {
+		return Span{}, fmt.Errorf("该日不存在对应的本地时刻")
+	}
+	return shifted, nil
+}
+
 type dateWindow struct {
 	first, limit time.Time
 	start, end   time.Time
@@ -138,16 +167,16 @@ func (w Window) parse() (dateWindow, error) {
 type ranked struct {
 	occurrence Occurrence
 	day        string
-	instant    int64
 }
 
 func (w dateWindow) rank(o Occurrence) (ranked, bool) {
+	first := w.first.Format(time.DateOnly)
 	if o.Span.Kind == "date" {
-		return ranked{o, o.Span.Start, 0}, o.Span.Start < w.limit.Format(time.DateOnly) && o.Span.End > w.first.Format(time.DateOnly)
+		return ranked{o, max(first, o.Span.Start)}, o.Span.Start < w.limit.Format(time.DateOnly) && o.Span.End > first
 	}
 	a, _ := time.Parse(time.RFC3339, o.Span.Start)
 	b, _ := time.Parse(time.RFC3339, o.Span.End)
-	return ranked{o, a.In(w.loc).Format(time.DateOnly), a.Unix()}, w.start.Before(w.end) && a.Before(w.end) && b.After(w.start)
+	return ranked{o, max(first, a.In(w.loc).Format(time.DateOnly))}, w.start.Before(w.end) && a.Before(w.end) && b.After(w.start)
 }
 
 const maxOccurrences = 10000
@@ -170,7 +199,7 @@ func query(window Window, defaultColor string, candidates iter.Seq[Record]) repl
 			color = defaultColor
 		}
 		add := func(on string, span Span) bool {
-			item, visible := w.rank(Occurrence{record.ID, on, e.Title, color, span, record.Version})
+			item, visible := w.rank(Occurrence{AddedAt: record.AddedAt, EventID: record.ID, On: on, Title: e.Title, Color: color, Span: span, Version: record.Version, Pinned: e.Pinned, LabelID: e.LabelID, Countdown: e.Countdown, ReminderMinutes: e.ReminderMinutes, Participants: e.Participants})
 			if visible {
 				list = append(list, item)
 			}
@@ -217,10 +246,13 @@ func query(window Window, defaultColor string, candidates iter.Seq[Record]) repl
 		if n := cmp.Compare(a.day, b.day); n != 0 {
 			return n
 		}
-		if n := cmp.Compare(a.occurrence.Span.Kind, b.occurrence.Span.Kind); n != 0 {
-			return n
+		if a.occurrence.Pinned != b.occurrence.Pinned {
+			if a.occurrence.Pinned {
+				return -1
+			}
+			return 1
 		}
-		if n := cmp.Compare(a.instant, b.instant); n != 0 {
+		if n := cmp.Compare(a.occurrence.AddedAt, b.occurrence.AddedAt); n != 0 {
 			return n
 		}
 		if n := cmp.Compare(a.occurrence.EventID, b.occurrence.EventID); n != 0 {

@@ -4,6 +4,10 @@ plugins {
     id 'com.google.devtools.ksp' version '1.9.24-1.0.20'
 }
 def releaseInfo = new groovy.json.JsonSlurper().parse(file('../../contract/v1/release.json'))
+def releaseNotes = releaseInfo.notes?.trim()
+if (!releaseNotes || releaseNotes.getBytes('UTF-8').length > 4096) {
+    throw new GradleException('请在 contract/v1/release.json 填写本版更新说明（最多 4096 UTF-8 字节）')
+}
 apply from: 'signing.gradle'
 android {
     namespace 'org.timepin.app'
@@ -63,7 +67,7 @@ androidComponents.onVariants(androidComponents.selector().all()) { variant ->
         doLast {
             def target = linkedIds.get().asFile
             target.parentFile.mkdirs()
-            target.text = baseline.readLines().collect { "${appId.get()}:${it}" }.join('\n') + '\n'
+            target.text = baseline.readLines().findAll { !it.startsWith("#") }.collect { "${appId.get()}:${it}" }.join('\n') + '\n'
         }
     }
     variant.androidResources.aaptAdditionalParameters.addAll('--stable-ids', linkedIds.get().asFile.absolutePath)
@@ -80,11 +84,13 @@ android.buildTypes.each { type ->
                     versionCode: android.defaultConfig.versionCode, versionName: android.defaultConfig.versionName]
     def generate = tasks.register("write${type.name.capitalize()}ReleaseMetadata") {
         inputs.properties(metadata)
+        inputs.property('releaseNotes', releaseNotes)
         outputs.dir(folder)
         doLast {
             def f = folder.get().file('timepin-release.json').asFile
             f.parentFile.mkdirs()
             f.text = groovy.json.JsonOutput.toJson(metadata)
+            new File(f.parentFile, 'timepin-release-notes.txt').setText(releaseNotes, 'UTF-8')
         }
     }
     android.sourceSets.getByName(type.name).assets.srcDir(folder)
@@ -100,5 +106,31 @@ def wireAssets = tasks.register('wireAssets', Sync) {
     from('../../internal/server/web') { include 'holidays/**', 'providers.json' }
     into(layout.buildDirectory.dir('generated/wire'))
 }
+// Ship the calendar workspace contracts used by mobile commands and the personal assistant.
+def plannerSchema = tasks.register('plannerSchema') {
+    def spec = file('../../contract/v1/openapi.json')
+    def target = layout.buildDirectory.file('generated/planner/workspace.json')
+    inputs.file(spec)
+    outputs.file(target)
+    doLast {
+        def components = new groovy.json.JsonSlurper().parse(spec).components.schemas
+        def tools = [:]
+        components.Workspace.oneOf.each { ref ->
+            def schema = components[ref['$ref'].tokenize('/').last()]
+            def name = schema.properties.op.const
+            if (!name.startsWith('notification.') && name != 'attachment.get') {
+                schema.properties.remove('op')
+                schema.required.remove('op')
+                if (name == 'thread.post') ['name','mime','data'].each { schema.properties.remove(it) }
+                tools[name] = schema
+            }
+        }
+        def out = target.get().asFile
+        out.parentFile.mkdirs()
+        out.setText(groovy.json.JsonOutput.toJson(tools), 'UTF-8')
+    }
+}
+android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/planner'))
+tasks.named('preBuild').configure { dependsOn(plannerSchema) }
 android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/wire'))
 tasks.named('preBuild').configure { dependsOn(wireAssets) }

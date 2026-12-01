@@ -1,0 +1,10 @@
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_day_note"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:layout_gravity="top|center_horizontal"
+    android:includeFontPadding="false"
+    android:fontFamily="sans-serif-medium"
+    android:importantForAccessibility="no"
+    android:maxLines="1"
+    android:ellipsize="end" />

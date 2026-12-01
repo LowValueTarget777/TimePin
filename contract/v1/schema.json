@@ -48,6 +48,7 @@
       "required": ["frequency", "interval"],
       "properties": {
         "frequency": {"enum": ["daily", "weekly", "monthly", "yearly"]},
+        "weekOrdinal": {"type":"integer","enum":[-1,0,1,2,3,4,5]},
         "interval": {"type": "integer", "minimum": 1, "maximum": 999},
         "until": {"$ref": "#/$defs/date"}
       },
@@ -76,6 +77,15 @@
         "title": {"type": "string", "minLength": 1, "maxLength": 512},
         "span": {"$ref": "#/$defs/span"},
         "color": {"$ref": "#/$defs/color"},
+        "detailsVersion": {"const":1},
+        "location": {"type":"string","maxLength":500},
+        "url": {"type":"string","maxLength":2048,"pattern":"^https?://[^\\s/]+"},
+        "notes": {"type":"string","maxLength":8192},
+        "labelId": {"$ref":"#/$defs/id"},
+        "checklist": {"type":"array","maxItems":64,"items":{"type":"object","properties":{"text":{"type":"string","minLength":1,"maxLength":256},"done":{"type":"boolean"}},"required":["text","done"],"additionalProperties":false}},
+        "countdown":{"type":"boolean"},
+        "pinned":{"type":"boolean"},
+        "reminderMinutes":{"type":"array","maxItems":8,"uniqueItems":true,"items":{"type":"integer","minimum":0,"maximum":40320}},
         "participants": {"type": "array", "items": {"$ref": "#/$defs/id"}, "maxItems": 512, "uniqueItems": true},
         "repeat": {"$ref": "#/$defs/repeat"},
         "exceptions": {"type": "array", "items": {"$ref": "#/$defs/exception"}, "maxItems": 366}
@@ -86,6 +96,7 @@
       "type": "object",
       "required": ["id", "calendarId", "creatorId", "version", "deleted", "event"],
       "properties": {
+        "addedAt": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
         "id": {"$ref": "#/$defs/id"},
         "calendarId": {"$ref": "#/$defs/id"},
         "creatorId": {"$ref": "#/$defs/id"},
@@ -158,6 +169,7 @@
       "type": "object",
       "required": ["v", "op", "calendarId", "operationId", "eventId", "event"],
       "properties": {
+        "addedAt": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
         "v": {"const": 1},
         "op": {"const": "event.create"},
         "calendarId": {"$ref": "#/$defs/id"},
@@ -219,6 +231,7 @@
       "properties": {
         "v": {"const": 1},
         "op": {"const": "import.preview"},
+        "addedAt": {"type": "integer", "minimum": 1, "maximum": 9007199254735991},
         "calendarId": {"$ref": "#/$defs/id"},
         "operationId": {"$ref": "#/$defs/id"},
         "batch": {"$ref": "#/$defs/batch"}
@@ -231,6 +244,7 @@
       "type": "object",
       "required": ["v", "op", "calendarId", "operationId", "batch"],
       "properties": {
+        "addedAt": {"type": "integer", "minimum": 1, "maximum": 9007199254735991},
         "v": {"const": 1},
         "op": {"const": "import.commit"},
         "calendarId": {"$ref": "#/$defs/id"},
@@ -259,6 +273,12 @@
       "type": "object",
       "required": ["eventId", "on", "title", "color", "span", "version"],
       "properties": {
+        "participants":{"type":"array","items":{"$ref":"#/$defs/id"}},
+        "pinned":{"type":"boolean"},
+        "countdown":{"type":"boolean"},
+        "labelId":{"$ref":"#/$defs/id"},
+        "reminderMinutes":{"type":"array","maxItems":8,"items":{"type":"integer","minimum":0,"maximum":40320}},
+        "addedAt": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
         "eventId": {"$ref": "#/$defs/id"},
         "on": {"$ref": "#/$defs/date"},
         "title": {"type": "string", "minLength": 1, "maxLength": 512},

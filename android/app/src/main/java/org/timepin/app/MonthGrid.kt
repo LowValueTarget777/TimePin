@@ -1,6 +1,5 @@
 package org.timepin.app
 
-import android.graphics.Color
 import android.graphics.Typeface
 import android.text.TextUtils
 import android.util.TypedValue
@@ -56,7 +55,7 @@ internal class MonthGrid(
             val count = (lead + target.lengthOfMonth() + 6) / 7
             val last = start.plusDays(count * 7L - 1)
             val byDay = mutableMapOf<LocalDate, MutableList<Slot>>()
-            for (slot in slots) {
+            for (slot in slots.sortedWith(byAddition)) {
                 val (from, to) = slot.span.daysIn(localZone)
                 var date = maxOf(from, start)
                 val until = minOf(to, last)
@@ -110,7 +109,7 @@ internal class MonthGrid(
         init {
             val line =
                 View(app).apply {
-                    setBackgroundColor(if (app.frosted) 0x38628099 else if (app.dark) 0xff282c28.toInt() else 0xffd9e2da.toInt())
+                    setBackgroundColor(if (app.frosted) alpha(app.muted,55) else if (app.dark) 0xff282c28.toInt() else 0xffd9e2da.toInt())
                 }
             this@MonthGrid.addView(line, -1, 1)
             val row =
@@ -127,6 +126,8 @@ internal class MonthGrid(
     private inner class DayCell : LinearLayout(app) {
         lateinit var date: LocalDate
         private var events = emptyList<Slot>()
+        private val chips = mutableListOf<View>()
+        private var overflow: android.widget.TextView? = null
         private val number = app.text("", options.fontSize).apply { gravity = Gravity.CENTER }
         private val note =
             app.text("", (options.fontSize - 5).coerceAtLeast(9), app.muted).apply {
@@ -137,6 +138,7 @@ internal class MonthGrid(
 
         init {
             orientation = VERTICAL
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             setPadding(1, app.dp(3), 1, 0)
             addView(
                 number,
@@ -145,15 +147,55 @@ internal class MonthGrid(
                 },
             )
             addView(note, -1, -2)
-            setOnClickListener {
-                choose()
-                openDay(date, events)
+            setOnClickListener { choose() }
+            setOnLongClickListener { choose(); app.planner.history(date); true }
+            setOnDragListener { _, event ->
+                val slot = event.localState as? Slot ?: return@setOnDragListener false
+                if (event.action == android.view.DragEvent.ACTION_DROP) app.planner.drop(slot, date)
+                true
             }
         }
 
         private fun choose() {
             app.day = date
             select(this)
+        }
+
+        override fun onMeasure(widthSpec:Int,heightSpec:Int) {
+            val available = MeasureSpec.getSize(heightSpec) - paddingTop - number.layoutParams.height -
+                if (note.visibility == VISIBLE) note.lineHeight else 0
+            val gap=app.dp(1)
+            val preferred=app.dp(options.fontSize+4)
+            val minimum=app.dp(options.fontSize)
+            val shown=minOf(chips.size,(available.coerceAtLeast(0)/(minimum+gap)))
+            val chipHeight=if(shown==0) minimum else minOf(preferred,available/shown-gap)
+            for((index,chip) in chips.withIndex()) {
+                chip.visibility=if(index<shown) VISIBLE else GONE
+                val p=chip.layoutParams as LayoutParams
+                p.height=chipHeight; p.bottomMargin=gap
+            }
+            overflow?.let { badge ->
+                val hidden=events.size-shown
+                badge.visibility=if(hidden>0) VISIBLE else GONE
+                val value=if(hidden>99) "+99" else "+$hidden"
+                if(badge.text!=value) badge.text=value
+            }
+            super.onMeasure(widthSpec,heightSpec)
+        }
+
+        override fun onLayout(changed:Boolean,l:Int,t:Int,r:Int,b:Int) {
+            super.onLayout(changed,l,t,r,b)
+            // The disclosure sits beside the day number so it remains clickable even when
+            // there is only enough height for one event. Lunar text keeps its own line.
+            overflow?.takeIf { it.visibility==VISIBLE }?.let { badge ->
+                val w=badge.measuredWidth
+                val end=width-paddingRight
+                val top=paddingTop
+                badge.layout(end-w,top,end,top+badge.measuredHeight)
+                val center=(end-w+paddingLeft)/2
+                val badgeWidth=minOf(number.measuredWidth,(end-w-paddingLeft).coerceAtLeast(1))
+                number.layout(center-badgeWidth/2,number.top,center+(badgeWidth+1)/2,number.bottom)
+            }
         }
 
         fun bind(
@@ -180,13 +222,13 @@ internal class MonthGrid(
             if (items == events && localZone == zone) return
             events = items
             if (childCount > 2) removeViews(2, childCount - 2)
+            chips.clear()
+            overflow=null
             for (slot in items.take(3)) {
-                val color = Color.parseColor(slot.color)
-                val surface = if (app.frosted) blend(app.panel, color, .33f) else color
-                val labelColor = if (app.frosted) readableAccent(color, surface, app.ink) else onColor(color)
+                val color = slot.colorArgb
                 val time = slot.span.label(localZone)
                 val chip =
-                    app.text(time.ifEmpty { slot.title }, options.fontSize - 3, labelColor)
+                    app.text(time.ifEmpty { slot.title }, options.fontSize - 3, onColor(color))
                         .apply {
                             gravity = Gravity.CENTER
                             maxLines = 1
@@ -199,11 +241,14 @@ internal class MonthGrid(
                             )
                             ellipsize = TextUtils.TruncateAt.END
                             if (app.frosted) typeface = frostLabel
-                            background = app.shape(surface, if (app.frosted) 5 else 3)
+                            background = app.solidShape(color, if (app.frosted) 5 else 3)
                             contentDescription = slot.title + " " + time
+                            setOnLongClickListener {
+                                it.startDragAndDrop(null, View.DragShadowBuilder(it), slot, 0)
+                            }
                             setOnClickListener {
                                 choose()
-                                app.editEvent(slot.cal, slot.id)
+                                app.editEvent(slot.cal, slot.id, slot.on)
                             }
                         }
                 addView(
@@ -213,9 +258,21 @@ internal class MonthGrid(
                         if (app.frosted) setMargins(app.dp(1), 0, app.dp(1), app.dp(2))
                     },
                 )
+                chips.add(chip)
             }
-            if (items.size > 3)
-                addView(app.text("+${items.size-3}", options.fontSize - 4, app.muted))
+            if (items.isNotEmpty()) {
+                val more = app.text("", options.fontSize - 4, app.muted).apply {
+                    gravity=Gravity.CENTER
+                    includeFontPadding=false
+                    contentDescription = "查看全部 ${items.size} 条日程"
+                    setOnClickListener {
+                        choose()
+                        openDay(date, events)
+                    }
+                }
+                overflow=more
+                addView(more,app.dp(18),app.dp(options.fontSize+9))
+            }
         }
     }
 }

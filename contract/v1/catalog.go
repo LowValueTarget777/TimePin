@@ -94,7 +94,7 @@ var published = sync.OnceValue(func() catalog {
 			add(op, "commands", v.(map[string]any))
 		}
 	}
-	for schema, route := range map[string]string{"Management": "manage", "ConsoleManagement": "admin.manage"} {
+	for schema, route := range map[string]string{"Management": "manage", "ConsoleManagement": "admin.manage", "Workspace": "workspace"} {
 		for _, alt := range host[schema].(map[string]any)["oneOf"].([]any) {
 			ref := alt.(map[string]any)["$ref"].(string)
 			shape := host[strings.TrimPrefix(ref, "#/components/schemas/")].(map[string]any)

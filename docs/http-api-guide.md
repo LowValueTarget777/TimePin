@@ -1,6 +1,6 @@
 # 从第一个请求到导入整月班表
 
-这份教程使用 TimePin v0.15.4 的 HTTP v1。示例以 Bash、curl 和 jq 编写。可以在一台电脑的测试实例里跑完整个流程。Windows PowerShell 示例见 [CLI 教程](./cli-guide.md)。所有路径、身份和命令字段见[操作索引](./operation-index.md)。
+这份教程使用 TimePin 的 HTTP v1。示例以 Bash、curl 和 jq 编写。可以在一台电脑的测试实例里跑完整个流程。Windows PowerShell 示例见 [CLI 教程](./cli-guide.md)。所有路径、身份和命令字段见[操作索引](./operation-index.md)。
 
 ## 1. 找到服务器和身份
 

@@ -8,11 +8,30 @@ import (
 	"maps"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	contract "timepin/contract/v1"
 )
 
+// Reserve consecutive microseconds for rows created by the same import.
+var lastAddition atomic.Int64
+
+func additionTime(hint int64, count int) int64 {
+	if hint > 0 {
+		return hint
+	}
+	for {
+		last := lastAddition.Load()
+		first := max(time.Now().UnixMicro(), last+1)
+		if lastAddition.CompareAndSwap(last, first+int64(count)-1) {
+			return first
+		}
+	}
+}
+
 type command struct {
+	AddedAt     int64   `json:"addedAt,omitempty"`
 	V           int     `json:"v"`
 	Op          string  `json:"op"`
 	CalendarID  string  `json:"calendarId"`
@@ -164,7 +183,7 @@ func (b *Book) mutateEvent(p Principal, c command) reply {
 		if found {
 			return conflict(old, "event ID has already been used")
 		}
-		old = Record{ID: c.EventID, CalendarID: b.info.ID, CreatorID: p.ID}
+		old = Record{AddedAt: additionTime(c.AddedAt, 1), ID: c.EventID, CalendarID: b.info.ID, CreatorID: p.ID}
 	} else {
 		if !found {
 			return fail("not_found", "unknown event")
@@ -179,6 +198,7 @@ func (b *Book) mutateEvent(p Principal, c command) reply {
 	if c.Op == "event.delete" {
 		old.Deleted = true
 	} else {
+		c.Event.preserveLegacyDetails(old.Event)
 		if err := c.Event.normalize(); err != nil {
 			return fail("invalid", err.Error())
 		}

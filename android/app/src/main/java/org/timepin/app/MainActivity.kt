@@ -15,9 +15,12 @@ import org.json.*
 class MainActivity : Activity() {
     internal var avatarRequest: Bundle? = null
     internal var draftExport: Bundle? = null
+    internal val planner by lazy { PlannerScreen(this) }
+    internal var plannerTarget: Bundle? = null
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        planner.onResult(requestCode, resultCode, data)
         if (requestCode == DRAFT_DOCUMENT) {
             val target = draftExport
             draftExport = null
@@ -43,34 +46,30 @@ class MainActivity : Activity() {
     var notice = ""
     private var generation = 0
     private var incoming: Intent? = null
+    private var dayList: AlertDialog? = null
     private var startX = 0f
     internal val updates by lazy { AppUpdates(this) }
     private val foregroundSync by lazy { ForegroundSync(this) }
     val themeMode by lazy { calendarMode() }
-    val frosted get() = themeMode == "frost"
+    val frosted get() = themeMode == "frost" || themeMode == "glass"
     internal val glass by lazy { FrostGlass(this) }
-    val dark by lazy {
-        when (themeMode) {
-            "dark" -> true
-            "light", "frost" -> false
-            else -> resources.configuration.uiMode and 48 == 32
-        }
-    }
+    internal val glassColors by lazy { glassPalette() }
+    val dark by lazy { calendarDark() }
 
     val base
-        get() = if (frosted) 0xffd2e4f1.toInt() else if (dark) 0xff131B1A.toInt() else 0xffF4F4EE.toInt()
+        get() = if (frosted) glassColors.base else if (dark) 0xff131B1A.toInt() else 0xffF4F4EE.toInt()
 
     val panel
-        get() = if (frosted) 0xffedf3fa.toInt() else if (dark) 0xff202B29.toInt() else 0xffFFFEFA.toInt()
+        get() = if (frosted) glassColors.panel else if (dark) 0xff202B29.toInt() else 0xffFFFEFA.toInt()
 
     val ink
-        get() = if (frosted) 0xff173047.toInt() else if (dark) 0xfff1f4ef.toInt() else 0xff17261f.toInt()
+        get() = if (frosted) glassColors.ink else if (dark) 0xfff1f4ef.toInt() else 0xff17261f.toInt()
 
     val muted
-        get() = if (frosted) 0xff4a6076.toInt() else if (dark) 0xffa6b2a8.toInt() else 0xff53695d.toInt()
+        get() = if (frosted) glassColors.muted else if (dark) 0xffa6b2a8.toInt() else 0xff53695d.toInt()
 
     val green
-        get() = if (frosted) 0xff345b83.toInt() else if (dark) 0xff91D9B9.toInt() else 0xff21694F.toInt()
+        get() = if (frosted) glassColors.accent else if (dark) 0xff91D9B9.toInt() else 0xff21694F.toInt()
 
     lateinit var root: LinearLayout
     private lateinit var header: LinearLayout
@@ -100,10 +99,12 @@ class MainActivity : Activity() {
         }
 
     fun shape(c: Int, r: Int = 12) =
-        if (frosted && c == panel) glass.pane(r) else GradientDrawable().apply {
-            setColor(c)
-            cornerRadius = dp(r).toFloat()
-        }
+        if (frosted && c == panel) glass.pane(r) else solidShape(c, r)
+
+    fun solidShape(color: Int, radius: Int) = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = dp(radius).toFloat()
+    }
 
     fun button(s: String, fn: () -> Unit) =
         text(s, 15, green).apply {
@@ -149,14 +150,19 @@ class MainActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         installCalendarTheme()
         super.onCreate(state)
+        if (themeMode == "glass") {
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        }
         window.statusBarColor = base
-        window.navigationBarColor = if (frosted) 0xffc9d7ec.toInt() else base
+        window.navigationBarColor = if (frosted) panel else base
         if (!dark)
             window.decorView.systemUiVisibility =
                 View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         if (state != null) {
             avatarRequest = state.getBundle("avatarRequest")
             draftExport = state.getBundle("draftExport")
+            plannerTarget = state.getBundle("plannerTarget")
             day = LocalDate.parse(state.getString("day"))
             month = YearMonth.parse(state.getString("month"))
             page = state.getString("page") ?: "月历"
@@ -170,6 +176,7 @@ class MainActivity : Activity() {
     override fun onSaveInstanceState(s: Bundle) {
         s.putBundle("avatarRequest", avatarRequest)
         s.putBundle("draftExport", draftExport)
+        s.putBundle("plannerTarget", plannerTarget)
         s.putString("day", day.toString())
         s.putString("month", month.toString())
         s.putString("page", page)
@@ -192,7 +199,7 @@ class MainActivity : Activity() {
             }
         }
 
-    private fun backdropChanged() = ::root.isInitialized && frosted && Backdrops.read(this) != glass.selection
+    private fun backdropChanged() = ::root.isInitialized && (themeMode != calendarMode() || frosted && Backdrops.read(this) != glass.selection)
 
     override fun onStart() {
         super.onStart()
@@ -266,6 +273,12 @@ class MainActivity : Activity() {
             draw()
             incoming = null
             if (intentToOpen != null) {
+                val uri = intentToOpen.data
+                if (uri?.scheme == "timepin" && uri.authority == "widget") {
+                    dayList?.dismiss()
+                    // Older launchers may still hold a widget PendingIntent with an event ID.
+                    if (!intentToOpen.getBooleanExtra("new", false)) return@work
+                }
                 when {
                     intentToOpen.getBooleanExtra("new", false) -> editEvent()
                     intentToOpen.getStringExtra("event") != null ->
@@ -314,7 +327,7 @@ class MainActivity : Activity() {
     private fun createShell() {
         root = column().apply { if (frosted) background = glass.wallpaper else setBackgroundColor(base) }
         header = column()
-        if (frosted && glass.selection.mode == "solid" && Color.luminance(Color.parseColor(glass.selection.color)) < .42) {
+        if (frosted && dark) {
             header.background = glass.pane(18)
         }
         root.addView(header, -1, -2)
@@ -325,7 +338,7 @@ class MainActivity : Activity() {
             iconButton(R.drawable.ic_plus, "新增日程", Color.WHITE) { editEvent() }
                 .apply {
                     setPadding(dp(14), dp(14), dp(14), dp(14))
-                    background = if (frosted) glaze(19, 0xff486c91, 0xff284966) else shape(0xff21694F.toInt(), 19)
+                    background = if (frosted) shape(glassColors.banner, 19) else shape(0xff21694F.toInt(), 19)
                     elevation = dp(3).toFloat()
                 }
         frame.addView(
@@ -357,7 +370,7 @@ class MainActivity : Activity() {
                 calendarBack(if (settingsGroup == SettingGroup.DISPLAY) "返回外观" else "返回设置") { onBackPressed() },
                 LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(10) },
             )
-        val title = medium(heading, if (calendarPage) 25 else 30)
+        val title = medium(heading, if (calendarPage && resources.configuration.screenWidthDp<360) 20 else if (calendarPage) 25 else 30)
         calendarTitle = title.takeIf { calendarPage }
         headerBooks = if (calendarPage) books else emptyList()
         if (calendarPage) {
@@ -379,6 +392,7 @@ class MainActivity : Activity() {
                 }
             )
             top.addView(iconButton(R.drawable.ic_next, "下个月", muted) { move(1) }, dp(38), dp(42))
+            top.addView(iconButton(R.drawable.ic_sliders, "日历工具", muted) { planner.open() }, dp(40), dp(44))
         } else top.addView(title, weighted())
         header.addView(top, -1, dp(if (calendarPage) 59 else 68))
         if (calendarPage) {
@@ -412,7 +426,7 @@ class MainActivity : Activity() {
                 chip.compoundDrawablePadding = dp(5)
                 chip.isSelected = b.visible
                 chip.background = if (frosted && b.visible)
-                    glaze(16, 0xdeffffff, (blend(panel, calColor, .25f).toLong() and 0xffffff) or 0xce000000)
+                    shape(blend(panel, calColor, .18f), 16)
                 else shape(if (b.visible) blend(panel, calColor, .16f) else panel, 16)
                 chip.setTextColor(if (b.visible) blend(ink, calColor, .30f) else muted)
                 chip.minHeight = 0
@@ -446,12 +460,14 @@ class MainActivity : Activity() {
                 "日程" -> {
                     val list = padded()
                     var previousDate: LocalDate? = null
+                    val zone = ZoneId.systemDefault()
+                    fun displayDay(slot: Slot) = maxOf(month.atDay(1), slot.span.daysIn(zone).first)
                     for (s in
                         slots.filter {
-                            val (a, b) = it.span.daysIn(ZoneId.systemDefault())
+                            val (a, b) = it.span.daysIn(zone)
                             a <= month.atEndOfMonth() && b >= month.atDay(1)
-                        }) {
-                        val date = s.span.daysIn(ZoneId.systemDefault()).first
+                        }.sortedWith(compareBy(::displayDay).then(byAddition))) {
+                        val date = displayDay(s)
                         if (date != previousDate) {
                             list.addView(
                                 medium(
@@ -476,8 +492,7 @@ class MainActivity : Activity() {
                 "设置" -> scroll(settings())
                 else -> chatPanel()
             }
-        if (frosted && glass.selection.mode == "solid" && page != "月历"
-            && Color.luminance(Color.parseColor(glass.selection.color)) < .42)
+        if (frosted && dark && page != "月历")
             content.background = glass.pane(18)
         pages.display(
             content,
@@ -557,7 +572,7 @@ class MainActivity : Activity() {
                 setPadding(dp(14), dp(10), dp(12), dp(10))
             }
         line.addView(
-            View(this).apply { background = shape(Color.parseColor(s.color), 3) },
+            View(this).apply { background = solidShape(s.colorArgb, 3) },
             dp(4),
             dp(32),
         )
@@ -565,12 +580,13 @@ class MainActivity : Activity() {
         val meta =
             s.span.label(ZoneId.systemDefault()).ifEmpty { "全天" } +
                 "　" +
-                books.firstOrNull { it.id == s.cal }?.name.orEmpty()
+                books.firstOrNull { it.id == s.cal }?.name.orEmpty() +
+                if(s.countdown) " · "+plannerDayCount(s.span) else ""
         body.addView(medium(s.title, 16))
         body.addView(text(meta, 12, muted))
         line.addView(body, LinearLayout.LayoutParams(0, -2, 1f))
         line.addView(icon(R.drawable.ic_next, muted, 3), dp(17), dp(17))
-        press(line, "${s.title}，$meta", 15) { editEvent(s.cal, s.id) }
+        press(line, "${s.title}，$meta", 15) { editEvent(s.cal, s.id, s.on) }
         return line
     }
 
@@ -580,10 +596,10 @@ class MainActivity : Activity() {
             slots.filter {
                 val (a, b) = it.span.daysIn(ZoneId.systemDefault())
                 d in a..b
-            },
+            }.sortedWith(byAddition),
     ) {
         if (es.isEmpty()) return
-        calendarDialog()
+        dayList = calendarDialog()
             .setTitle(d.toString())
             .setPositiveButton("新增") { _, _ -> editEvent() }
             .setNegativeButton("关闭", null)
@@ -591,8 +607,9 @@ class MainActivity : Activity() {
                 es.map { it.span.label(ZoneId.systemDefault()).ifEmpty { "全天" } + "   " + it.title }
                     .toTypedArray()
             ) { _, i ->
-                editEvent(es[i].cal, es[i].id)
+                editEvent(es[i].cal, es[i].id, es[i].on)
             }
+            .setOnDismissListener { if (dayList === it) dayList = null }
             .show()
     }
 

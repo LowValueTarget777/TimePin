@@ -94,6 +94,9 @@ func TestStreamingCalendarLifecycle(t *testing.T) {
 		}
 		return res
 	}
+	if _, err = db.Exec("DELETE FROM ai_members WHERE user_id=?", user); err != nil {
+		t.Fatal(err)
+	}
 	denied := post(owner, "stream")
 	denied.Body.Close()
 	if denied.StatusCode != 403 {

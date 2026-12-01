@@ -1,0 +1,27 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+    android:baselineAligned="false" android:orientation="horizontal">
+    <TextView android:id="@id/week_number" android:layout_width="16dp" android:layout_height="wrap_content"
+        android:gravity="center" android:textColor="@color/widget_muted" android:includeFontPadding="false" />
+    <LinearLayout android:id="@+id/day_column_0" style="@style/WidgetDayColumn">
+        <TextView android:id="@id/d0" style="@style/WidgetDayNumber" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/day_column_1" style="@style/WidgetDayColumn">
+        <TextView android:id="@id/d1" style="@style/WidgetDayNumber" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/day_column_2" style="@style/WidgetDayColumn">
+        <TextView android:id="@id/d2" style="@style/WidgetDayNumber" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/day_column_3" style="@style/WidgetDayColumn">
+        <TextView android:id="@id/d3" style="@style/WidgetDayNumber" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/day_column_4" style="@style/WidgetDayColumn">
+        <TextView android:id="@id/d4" style="@style/WidgetDayNumber" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/day_column_5" style="@style/WidgetDayColumn">
+        <TextView android:id="@id/d5" style="@style/WidgetDayNumber" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/day_column_6" style="@style/WidgetDayColumn">
+        <TextView android:id="@id/d6" style="@style/WidgetDayNumber" />
+    </LinearLayout>
+</LinearLayout>

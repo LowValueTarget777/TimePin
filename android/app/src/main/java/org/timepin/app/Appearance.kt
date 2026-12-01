@@ -97,14 +97,15 @@ enum class SettingGroup(val title: String, val detail: String, val symbol: Int, 
     CONNECTION("账号与同步", "NAS、共享与冲突", R.drawable.ic_sync, 0xff476BA6.toInt()),
     MODEL("日历助手", "个人模型与接口", R.drawable.ic_spark, 0xff8260A6.toInt()),
     WIDGETS("桌面组件", "月历与近期日程", R.drawable.ic_widgets, 0xffAD5B39.toInt()),
-    DISPLAY("月历显示", "周起始、节假日与字号", R.drawable.ic_calendar, 0xff28775F.toInt()),
+    DISPLAY("显示设置", "周起始、节假日与字号", R.drawable.ic_calendar, 0xff28775F.toInt()),
     REMINDERS("日程通知", "提前时间与提醒日历", R.drawable.ic_clock, 0xff866031.toInt()),
     ABOUT("关于", "版本与更新", R.drawable.ic_server, 0xff476BA6.toInt()),
     THEME("外观", "主题", R.drawable.ic_sun, 0xff986E24.toInt()),
 }
 
 fun MainActivity.groupInk(group: SettingGroup) =
-    if (dark) blend(group.tint, Color.WHITE, .50f) else group.tint
+    if (frosted) readableAccent(blend(green,group.tint,.22f), panel, ink)
+    else if (dark) blend(group.tint, Color.WHITE, .50f) else group.tint
 
 fun MainActivity.settingRow(
     label: String,
@@ -137,7 +138,7 @@ fun MainActivity.settingsHome(): View {
     val current = books.firstOrNull { it.id == active }
     val banner =
         row().apply {
-            background = if (frosted) glaze(24, 0xf53a647b, 0xef3f647d, 0xf15c6594) else shape(0xff184C45.toInt(), 24)
+            background = if (frosted) shape(glassColors.banner, 24) else shape(0xff184C45.toInt(), 24)
             setPadding(dp(20), dp(16), dp(17), dp(16))
             minimumHeight = dp(if (frosted) 93 else 119)
             if (frosted) setPadding(dp(18), dp(8), dp(14), dp(8))
@@ -222,6 +223,7 @@ fun MainActivity.settingsHome(): View {
 
 internal fun MainActivity.themeName() = when (themeMode) {
     "frost" -> "雾光 · 毛玻璃"
+    "glass" -> "透明玻璃"
     "dark" -> "深色"
     "light" -> "浅色"
     else -> "跟随系统"
@@ -238,6 +240,8 @@ internal fun MainActivity.appearanceSettings(): View {
         .putExtra("widgetId",id))
     fun summary(bg: Backdrop) = when (bg.mode) {
         "follow" -> "跟随应用"
+        "system" -> "跟随系统"
+        "glass" -> "透明玻璃"
         "solid" -> Backdrops.colorNames.getOrNull(Backdrops.colors.indexOf(bg.color)) ?: "自定义纯色"
         "photo" -> "自选图片"
         else -> "雾光"
@@ -246,7 +250,7 @@ internal fun MainActivity.appearanceSettings(): View {
     app.addView(settingRow("主题样式",R.drawable.ic_sun,groupInk(SettingGroup.THEME),themeName()) { chooseTheme() })
     app.addView(settingRow("雾光主题背景",R.drawable.ic_photo,green,summary(Backdrops.read(this))) { changeBackground(0) })
     val date = MonthOptions.read(this)
-    section("月历显示").addView(settingRow("日期与字号",R.drawable.ic_calendar,groupInk(SettingGroup.DISPLAY),
+    section("月历").addView(settingRow("显示设置",R.drawable.ic_calendar,groupInk(SettingGroup.DISPLAY),
         (if (date.weekStart == "sunday") "周日开始" else "周一开始") + " · " +
             when (date.fontSize) { 12 -> "小字"; 14 -> "标准字"; 16 -> "大字"; else -> "特大字" }) { showSettings(SettingGroup.DISPLAY) })
     val widgets = section("桌面小组件")
@@ -256,7 +260,7 @@ internal fun MainActivity.appearanceSettings(): View {
         val icon = if (kind == "month") R.drawable.ic_calendar else R.drawable.ic_list
         if (ids.isEmpty()) widgets.addView(settingRow("添加" + label + "组件",icon,green) { pinCalendarWidget(kind == "month") })
         for ((index,id) in ids.withIndex()) {
-            val title = label + "背景" + if (ids.size > 1) " · " + (index + 1) else ""
+            val title = label + "组件外观" + if (ids.size > 1) " · " + (index + 1) else ""
             widgets.addView(settingRow(title,icon,green,summary(Backdrops.read(this,id))) { changeBackground(id) })
         }
     }
@@ -276,7 +280,7 @@ private fun MainActivity.calendarLeaf(): View {
     }
     place(
         View(this).apply {
-            background = if (frosted) glaze(11, 0xbcbfd6fc, 0x6d93bade) else shape(0xff77AD93.toInt(), 11)
+            background = if (frosted) shape(blend(panel,green,.40f),11) else shape(0xff77AD93.toInt(), 11)
             rotation = 11f
         },
         58,
@@ -287,7 +291,7 @@ private fun MainActivity.calendarLeaf(): View {
     val page =
         column().apply {
             gravity = Gravity.CENTER
-            background = if (frosted) glaze(10, 0xfff2faff, 0xe5c5dcf0) else shape(0xffEDF2CC.toInt(), 10)
+            background = if (frosted) shape(panel,10) else shape(0xffEDF2CC.toInt(), 10)
             rotation = -7f
         }
     val binding = row().apply { gravity = Gravity.CENTER }

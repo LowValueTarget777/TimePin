@@ -52,7 +52,7 @@ private fun MainActivity.identityCard(a: Account?, click: (() -> Unit)?): View {
     val p = a?.let { AccountProfiles.read(this, it) }
     val server = a?.endpoint ?: Account.selectedServer(this)
     val name = p?.optString("displayName") ?: if (server.isEmpty()) "连接日历服务器" else "登录 TimePin"
-    val deep = if (frosted) 0xffd4e5f5.toInt() else if (dark) 0xff204940.toInt() else 0xffdceee3.toInt()
+    val deep = if (frosted) panel else if (dark) 0xff204940.toInt() else 0xffdceee3.toInt()
     val main = if (frosted) ink else if (dark) 0xffe1f3e9.toInt() else 0xff173e33.toInt()
     val soft = blend(main, deep, .29f)
     val card =

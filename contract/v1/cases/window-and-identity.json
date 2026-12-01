@@ -84,6 +84,11 @@
         "code": "ok",
         "occurrences": [
           {
+            "eventId": "holiday",
+            "span": {"kind": "date", "start": "2026-11-01", "end": "2026-11-02"},
+            "color": "#336699"
+          },
+          {
             "eventId": "night",
             "span": {
               "kind": "timed",
@@ -92,11 +97,6 @@
               "zone": "Asia/Shanghai"
             },
             "color": "#AA3388"
-          },
-          {
-            "eventId": "holiday",
-            "span": {"kind": "date", "start": "2026-11-01", "end": "2026-11-02"},
-            "color": "#336699"
           }
         ]
       }

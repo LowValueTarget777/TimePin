@@ -1,6 +1,6 @@
 import { $, el, field, input, modal, select } from "./ui.js";
 
-const themes = [["frost", "雾光 · 毛玻璃"], ["light", "浅色"], ["dark", "深色"], ["system", "跟随系统"]];
+const themes = [["frost", "雾光 · 毛玻璃"], ["glass", "透明玻璃"], ["light", "浅色"], ["dark", "深色"], ["system", "跟随系统"]];
 const modes = [["solid", "纯色"], ["frost", "雾光渐变"], ["photo", "自选图片"]];
 const presets = [["冰蓝", "#DCE7F4"], ["薄荷", "#B8D8D0"], ["丁香", "#D8C9EB"],
   ["杏色", "#F2D8C4"], ["深海", "#294658"], ["墨黑", "#192333"]];
@@ -26,6 +26,15 @@ function read(id) {
 function paint(node, value) {
   node.dataset.theme = value.theme;
   node.dataset.backdrop = value.mode;
+  const material = value.theme === "frost" || value.theme === "glass";
+  node.toggleAttribute("data-glass", material);
+  const seed = value.theme === "glass" ? "#273641" : value.mode === "solid" ? value.color : initial.color;
+  const linear = [1,3,5].map(i => {
+    const channel = parseInt(seed.slice(i,i+2),16) / 255;
+    return channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4;
+  });
+  node.dataset.tone = (.2126 * linear[0] + .7152 * linear[1] + .0722 * linear[2]) < .179 ? "dark" : "light";
+  node.style.setProperty("--glass-seed", seed);
   node.style.setProperty("--back-color", value.color);
   if (value.theme === "frost" && value.mode === "photo" && value.photo)
     node.style.setProperty("--back-photo", 'url("' + value.photo + '")');
@@ -36,10 +45,10 @@ function apply(value) {
   current = value;
   paint(document.documentElement, value);
   $("dark-palette").media = value.theme === "system" ? "(prefers-color-scheme: dark)" :
-    value.theme === "dark" ? "all" : "not all";
+    value.theme === "dark" || document.documentElement.hasAttribute("data-glass") && document.documentElement.dataset.tone === "dark" ? "all" : "not all";
   const dark = value.theme === "dark" || value.theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches;
   document.querySelector('meta[name="theme-color"]').content = value.theme === "frost" ?
-    (value.mode === "solid" ? value.color : initial.color) : dark ? "#121615" : "#fafbf7";
+    (value.mode === "solid" ? value.color : initial.color) : value.theme === "glass" ? "#273641" : dark ? "#121615" : "#fafbf7";
   window.dispatchEvent(new Event("timepin-appearance"));
 }
 

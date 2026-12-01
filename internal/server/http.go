@@ -48,7 +48,7 @@ func NewApp(db *sql.DB, open, secure bool) *App {
 func (a *App) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/instance", a.endpoint(func(_ http.ResponseWriter, r *http.Request) (any, error) {
-		info := map[string]string{"service": "timepin/1", "name": "TimePin", "version": contract.Build.Name, "author": contract.Build.Author}
+		info := map[string]string{"eventOrder": "addedAt", "service": "timepin/1", "name": "TimePin", "version": contract.Build.Name, "author": contract.Build.Author}
 		if challenge := r.URL.Query().Get("challenge"); challenge != "" {
 			nonce, err := hex.DecodeString(challenge)
 			if err != nil || len(nonce) != 16 {
@@ -89,10 +89,12 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/logout", a.endpoint(a.logout))
 	mux.HandleFunc("POST /api/v1/password", a.endpoint(a.password))
 	mux.HandleFunc("POST /api/v1/manage", a.endpoint(a.management))
+	mux.HandleFunc("POST /api/v1/workspace", a.endpoint(a.workspace))
 	mux.HandleFunc("POST /api/v1/commands", a.endpoint(a.commands))
 	mux.HandleFunc("POST /api/v1/sync/pull", a.endpoint(a.syncPull))
 	mux.HandleFunc("GET /api/v1/batches", a.endpoint(a.batches))
 	mux.HandleFunc("POST /api/v1/ai/query", a.endpoint(a.scopeQuery))
+	mux.HandleFunc("POST /api/v1/ai/scan", a.endpoint(a.scanCalendarImage))
 	mux.HandleFunc("GET /api/v1/ai/actions", a.endpoint(a.actionCatalog))
 	mux.HandleFunc("POST /api/v1/ai/actions", a.endpoint(a.planAction))
 	mux.HandleFunc("POST /api/v1/ai/account/confirm", a.endpoint(a.confirmAccount))
@@ -222,8 +224,12 @@ func (a *App) state(w http.ResponseWriter, r *http.Request) (any, error) {
 		if e != nil {
 			return nil, e
 		}
+		prefs, e := notificationPreferences(tx, u.ID)
+		if e != nil {
+			return nil, e
+		}
 		profile, e := loadProfile(tx, u, false)
-		return map[string]any{"user": u, "profile": profile, "calendars": c, "groups": t, "ai": map[string]any{"enabled": enabled, "admin": false, "model": model.Name}}, e
+		return map[string]any{"user": u, "profile": profile, "notification": prefs, "calendars": c, "groups": t, "ai": map[string]any{"enabled": enabled, "admin": false, "model": model.Name}}, e
 	})
 }
 
@@ -478,6 +484,25 @@ func (a *App) public(w http.ResponseWriter, r *http.Request) (any, error) {
 		window := calendar.Window{Start: q.Get("start"), End: q.Get("end"), Zone: q.Get("zone")}
 		raw, _ := json.Marshal(map[string]any{"v": 1, "op": "event.query", "calendarId": c.ID, "window": window})
 		result, e := calendar.ExecuteSQL(r.Context(), tx, c, calendar.Principal{ID: "public", Role: "reader"}, raw)
-		return map[string]any{"name": name, "color": c.Color, "result": json.RawMessage(result)}, e
+		if e != nil {
+			return nil, e
+		}
+		var public struct {
+			Code        string                 `json:"code"`
+			Detail      string                 `json:"detail,omitempty"`
+			Occurrences *[]calendar.Occurrence `json:"occurrences,omitempty"`
+		}
+		if e = json.Unmarshal(result, &public); e != nil {
+			return nil, e
+		}
+		if public.Occurrences != nil {
+			for i := range *public.Occurrences {
+				o := &(*public.Occurrences)[i]
+				o.Participants = nil
+				o.ReminderMinutes = nil
+				o.LabelID = ""
+			}
+		}
+		return map[string]any{"name": name, "color": c.Color, "result": public}, nil
 	})
 }

@@ -1,0 +1,240 @@
+{
+  "calendar": {
+    "id": "work",
+    "ownerKind": "group",
+    "ownerId": "team",
+    "color": "#336699"
+  },
+  "actors": {
+    "editor": {
+      "id": "editor",
+      "role": "editor"
+    }
+  },
+  "steps": [
+    {
+      "as": "editor",
+      "command": {
+        "v": 1,
+        "op": "event.create",
+        "calendarId": "work",
+        "eventId": "z",
+        "operationId": "create-z",
+        "event": {
+          "title": "晚班",
+          "span": {
+            "kind": "timed",
+            "start": "2026-11-17T20:00:00+08:00",
+            "end": "2026-11-17T21:00:00+08:00",
+            "zone": "Asia/Shanghai"
+          }
+        }
+      },
+      "expect": {
+        "code": "ok"
+      }
+    },
+    {
+      "as": "editor",
+      "command": {
+        "v": 1,
+        "op": "event.create",
+        "calendarId": "work",
+        "eventId": "a",
+        "operationId": "create-a",
+        "event": {
+          "title": "早班",
+          "span": {
+            "kind": "timed",
+            "start": "2026-11-17T07:00:00+08:00",
+            "end": "2026-11-17T08:00:00+08:00",
+            "zone": "Asia/Shanghai"
+          }
+        }
+      },
+      "expect": {
+        "code": "ok"
+      }
+    },
+    {
+      "as": "editor",
+      "command": {
+        "v": 1,
+        "op": "event.create",
+        "calendarId": "work",
+        "eventId": "rest",
+        "operationId": "create-rest",
+        "event": {
+          "title": "休息",
+          "span": {
+            "kind": "date",
+            "start": "2026-11-17",
+            "end": "2026-11-18"
+          }
+        }
+      },
+      "expect": {
+        "code": "ok"
+      }
+    },
+    {
+      "as": "editor",
+      "command": {
+        "v": 1,
+        "op": "event.replace",
+        "calendarId": "work",
+        "eventId": "z",
+        "operationId": "edit",
+        "baseVersion": 1,
+        "event": {
+          "title": "改名晚班",
+          "span": {
+            "kind": "timed",
+            "start": "2026-11-17T19:00:00+08:00",
+            "end": "2026-11-17T20:00:00+08:00",
+            "zone": "Asia/Shanghai"
+          }
+        }
+      },
+      "expect": {
+        "code": "ok"
+      }
+    },
+    {
+      "as": "editor",
+      "command": {
+        "v": 1,
+        "op": "import.commit",
+        "calendarId": "work",
+        "operationId": "import",
+        "batch": {
+          "source": "roster",
+          "rows": [
+            {
+              "externalId": "z",
+              "event": {
+                "title": "导入乙",
+                "span": {
+                  "kind": "date",
+                  "start": "2026-11-17",
+                  "end": "2026-11-18"
+                }
+              }
+            },
+            {
+              "externalId": "a",
+              "event": {
+                "title": "导入甲",
+                "span": {
+                  "kind": "date",
+                  "start": "2026-11-17",
+                  "end": "2026-11-18"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "code": "ok"
+      }
+    },
+    {
+      "as": "editor",
+      "command": {
+        "v": 1,
+        "op": "import.commit",
+        "calendarId": "work",
+        "operationId": "import",
+        "batch": {
+          "source": "roster",
+          "rows": [
+            {
+              "externalId": "z",
+              "event": {
+                "title": "导入乙",
+                "span": {
+                  "kind": "date",
+                  "start": "2026-11-17",
+                  "end": "2026-11-18"
+                }
+              }
+            },
+            {
+              "externalId": "a",
+              "event": {
+                "title": "导入甲",
+                "span": {
+                  "kind": "date",
+                  "start": "2026-11-17",
+                  "end": "2026-11-18"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "code": "ok"
+      },
+      "sameAs": 4
+    },
+    {
+      "as": "editor",
+      "command": {
+        "v": 1,
+        "op": "event.create",
+        "calendarId": "work",
+        "eventId": "carry",
+        "operationId": "carry",
+        "event": {
+          "title": "跨日值班",
+          "span": {
+            "kind": "date",
+            "start": "2026-11-16",
+            "end": "2026-11-18"
+          }
+        }
+      },
+      "expect": {
+        "code": "ok"
+      }
+    },
+    {
+      "as": "editor",
+      "command": {
+        "v": 1,
+        "op": "event.query",
+        "calendarId": "work",
+        "window": {
+          "start": "2026-11-17",
+          "end": "2026-11-18",
+          "zone": "Asia/Shanghai"
+        }
+      },
+      "expect": {
+        "code": "ok",
+        "occurrences": [
+          {
+            "title": "改名晚班"
+          },
+          {
+            "title": "早班"
+          },
+          {
+            "title": "休息"
+          },
+          {
+            "title": "导入乙"
+          },
+          {
+            "title": "导入甲"
+          },
+          {
+            "title": "跨日值班"
+          }
+        ]
+      }
+    }
+  ]
+}

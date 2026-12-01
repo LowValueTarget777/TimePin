@@ -52,6 +52,12 @@ var schemaV10 string
 //go:embed v11.sql
 var schemaV11 string
 
+//go:embed v12.sql
+var schemaV12 string
+
+//go:embed v13.sql
+var schemaV13 string
+
 func Open(path string) (*sql.DB, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -136,9 +142,19 @@ func Open(path string) (*sql.DB, error) {
 				}
 				fallthrough
 			case 10:
-				_, e := tx.Exec(schemaV11)
-				return nil, e
+				if _, e := tx.Exec(schemaV11); e != nil {
+					return nil, e
+				}
+				fallthrough
 			case 11:
+				if _, e := tx.Exec(schemaV12); e != nil {
+					return nil, e
+				}
+				fallthrough
+			case 12:
+				_, e := tx.Exec(schemaV13)
+				return nil, e
+			case 13:
 				return nil, nil
 			default:
 				return nil, fmt.Errorf("unsupported database version %d", version)

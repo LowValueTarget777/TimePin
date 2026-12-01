@@ -17,6 +17,7 @@ func TestConsoleMemberCredentials(t *testing.T) {
 	}
 	defer db.Close()
 	a := NewApp(db, false, false)
+	a.Model = ModelConfig{BaseURL: "http://localhost:18799/v1", Name: "fixture", active: true}
 	if err := a.SetConsoleAccount(context.Background(), "operator", "test-console-password"); err != nil {
 		t.Fatal(err)
 	}
@@ -35,6 +36,14 @@ func TestConsoleMemberCredentials(t *testing.T) {
 	h.send(fresh, "register", obj{"name": "bob", "password": "outside-invite-only"}, 403)
 	h.send(member, "login", obj{"name": "alice", "password": "original-credentials"}, 200)
 	state := h.send(member, "state", nil, 200)
+	if state["ai"].(obj)["enabled"] != true {
+		t.Fatal("console-created member did not receive the default model grant")
+	}
+	h.console(console, "model.grant", obj{"subject": "alice", "enabled": false}, 200)
+	h.console(console, "instance.accountCreate", create, 200)
+	if h.send(member, "state", nil, 200)["ai"].(obj)["enabled"] != false {
+		t.Fatal("replaying account creation restored a revoked grant")
+	}
 	cal := state["calendars"].([]any)[0].(obj)["id"]
 	h.manage(member, "instance.accountPassword", obj{"target": u["id"], "password": "forbidden-password"}, 403)
 	h.console(member, "instance.accountPassword", obj{"target": u["id"], "password": "forbidden-password"}, 401)
@@ -160,7 +169,7 @@ func TestConsoleOperations(t *testing.T) {
 	}
 	h.send(user, "login", obj{"name": "alice", "password": "restored-user-password"}, 200)
 	overview := read("instance.overview", obj{})
-	if overview["counts"].(obj)["accounts"] != float64(2) {
+	if counts := overview["counts"].(obj); counts["accounts"] != float64(2) || counts["modelMembers"] != float64(2) {
 		t.Fatal("summary")
 	}
 	audit := read("instance.history", obj{})

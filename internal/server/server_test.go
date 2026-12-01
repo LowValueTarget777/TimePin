@@ -55,7 +55,20 @@ func TestSQLPortableCases(t *testing.T) {
 				t.Fatal(e)
 			}
 			db.Close()
+			creationHints := map[string]int{}
 			for i, step := range s.Steps {
+				var input map[string]any
+				if err := json.Unmarshal(step.Command, &input); err != nil {
+					t.Fatal(err)
+				}
+				if (input["op"] == "event.create" || input["op"] == "import.commit") && input["addedAt"] == nil {
+					key := step.As + "/" + input["operationId"].(string)
+					if creationHints[key] == 0 {
+						creationHints[key] = (i + 1) * 8192
+					}
+					input["addedAt"] = creationHints[key]
+					step.Command, _ = json.Marshal(input)
+				}
 				db, e = Open(path)
 				if e != nil {
 					t.Fatal(e)

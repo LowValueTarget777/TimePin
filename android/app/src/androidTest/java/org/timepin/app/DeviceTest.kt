@@ -363,10 +363,82 @@ class DeviceTest : InstrumentationTestCase() {
         }
     }
 
+    fun testAdditionOrderSync() {
+        val base = args.getString("serverUrl")!!
+        require(base.startsWith("http://127.0.0.1:"))
+        val user = request(base, "/api/v1/register", obj("name" to "Order" + uid().take(8), "password" to uid()))
+        val account = Account(base, user.body.getString("id"), user.cookie)
+        val cal = account.api("state").getJSONArray("calendars").getJSONObject(0).getString("id")
+        val book = Book(cal, "顺序", "#336699", origin = base, user = account.user)
+        val date = LocalDate.now()
+        fun create(id: String, order: Int) = obj("v" to 1, "op" to "event.create", "calendarId" to cal,
+            "operationId" to uid(), "eventId" to id, "addedAt" to order, "event" to obj("title" to id,
+                "span" to obj("kind" to "date", "start" to date.toString(), "end" to date.plusDays(1).toString())))
+        val offline = Room.inMemoryDatabaseBuilder(ctx, Store::class.java).build()
+        val fresh = Room.inMemoryDatabaseBuilder(ctx, Store::class.java).build()
+        try {
+            offline.rows().save(book)
+            requireOk(Commands(offline).run(book, create("z-offline", 100)))
+            requireOk(account.api("commands", create("a-online", 200)))
+            Sync(ctx, offline, account).syncBook(cal)
+            fresh.rows().save(book)
+            Sync(ctx, fresh, account).syncBook(cal)
+            for (replica in listOf(offline, fresh)) {
+                val slots = replica.agenda(listOf(book), date, date.plusDays(1), ZoneId.systemDefault())
+                assertEquals(listOf("z-offline", "a-online"), slots.map { it.id })
+                assertEquals(listOf(100L, 200L), slots.map { it.addedAt })
+            }
+        } finally {
+            fresh.close()
+            offline.close()
+        }
+    }
+
+    fun testWidgetAdditionOrder() {
+        val host = main { AppWidgetHost(ctx, 8137) }
+        val first = Book("mobile-" + uid(), "排序一", "#337755")
+        val second = Book("mobile-" + uid(), "排序二", "#335577")
+        val tomorrow = LocalDate.now().plusDays(1).toString()
+        val span = obj("kind" to "date", "start" to today(), "end" to tomorrow)
+        val ids = setOf(first.id, second.id)
+        try {
+            for (book in listOf(first, second)) db.rows().save(book)
+            fun write(book: Book, id: String, title: String, op: String = "event.create") {
+                val cmd = obj("v" to 1, "op" to op, "calendarId" to book.id, "operationId" to uid(),
+                    "eventId" to id, "event" to obj("title" to title, "span" to span))
+                if (op == "event.replace") cmd.put("baseVersion", 1)
+                requireOk(Commands(db).run(book, cmd))
+            }
+            write(first, "z", "原班")
+            write(second, "a", "体检")
+            write(first, "y", "三班")
+            write(first, "z", "休息", "event.replace")
+            for (month in listOf(true, false)) {
+                val id = bind(host, month)
+                Widgets.save(ctx, id, ids)
+                AppWidgetManager.getInstance(ctx).updateAppWidgetOptions(id, android.os.Bundle().apply {
+                    putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 540)
+                    putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 540)
+                    putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 520)
+                    putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 520)
+                })
+                Widgets.render(ctx, id, month)
+                val text = widgetText(host,id)
+                assertTrue(text, text.indexOf("休息") >= 0 && text.indexOf("休息") < text.indexOf("体检"))
+                if (month) assertFalse(text, text.contains("三班"))
+                else assertTrue(text, text.indexOf("体检") < text.indexOf("三班"))
+            }
+        } finally {
+            main { host.deleteHost() }
+            for (book in listOf(first, second)) DeviceCommands(ctx).run("calendar.delete",
+                obj("calendarId" to book.id, "operationId" to uid()))
+        }
+    }
+
     fun testPortableContract() {
         val assets = instrumentation.context.assets
         val files = assets.list("")!!.filter { it.endsWith(".json") && it != "schema.json" }
-        assertEquals(7, files.size)
+        assertTrue("排序样例必须随测试包分发", "addition-order.json" in files)
         for (file in files) {
             val case = assets.open(file).bufferedReader().use { JSONObject(it.readText()) }
             val sql = Room.inMemoryDatabaseBuilder(ctx, Store::class.java).build()

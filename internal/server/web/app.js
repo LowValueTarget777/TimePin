@@ -14,7 +14,6 @@ import {
   api,
   command,
   manage,
-  uid,
   day,
   local,
   plus,
@@ -35,7 +34,12 @@ import {
   account,
   importEvents,
 } from "./manage.js";
-import { eventEditor } from "./event.js";
+import { eventEditor, dropEvent } from "./event.js";
+import { activity, manageLabels, memoList, notificationSettings, searchEvents } from "./workspace.js";
+import { countdownText, markVisibleConflicts } from "./event-collaboration.js";
+import { shareAvailability, timeline } from "./planner-view.js";
+import { scanEvents } from "./scan.js";
+import { browserReminders } from "./reminders.js";
 import { openChat } from "./automation.js";
 import {
   defaults,
@@ -63,7 +67,21 @@ let selected = day(new Date()),
   revision = 0;
 const weekdays = ["一", "二", "三", "四", "五", "六", "日"];
 const phone = matchMedia("(max-width: 620px)");
-const viewDates = () => monthGrid(month, display.weekStart === "sunday");
+const timedDays = () => ({ day: 1, three: 3, week: 7 })[mode] || 0;
+function firstViewDay() {
+  if (mode !== "week") return selected;
+  const dayOfWeek = local(selected).getDay();
+  return plus(
+    selected,
+    -((dayOfWeek + (display.weekStart === "sunday" ? 0 : 6)) % 7),
+  );
+}
+const viewDates = () =>
+  timedDays()
+    ? Array.from({ length: timedDays() }, (_, i) => plus(firstViewDay(), i))
+    : monthGrid(month, display.weekStart === "sunday");
+const notifications = browserReminders();
+let dragged;
 const clock = new Intl.DateTimeFormat("zh-CN", {
   timeZone: zone,
   hour: "2-digit",
@@ -80,6 +98,7 @@ function labelTime(i) {
 function occurs(i, d) {
   return i.startDay <= d && i.endDay >= d;
 }
+function compareId(a, b) { return a < b ? -1 : a > b ? 1 : 0; }
 function stamp(i) {
   if (i.span.kind === "date") {
     i.startDay = i.span.start;
@@ -100,6 +119,8 @@ function eventLine(i) {
     el("span", labelTime(i), "time"),
     el("b", i.title),
   );
+  if (i.countdown) n.append(el("small", countdownText(i.on), "subtle"));
+  if(i.conflict)n.append(el("small","时间重叠","conflict-note"));
   return n;
 }
 function pick(d) {
@@ -110,13 +131,26 @@ function pick(d) {
 }
 let lastRenderView;
 function renderCalendar() {
-  $("month-title").textContent = monthName(month);
-  $("month-view").classList.toggle("active", mode === "month");
-  $("list-view").classList.toggle("active", mode === "list");
-  $("month-view").setAttribute("aria-pressed", String(mode === "month"));
-  $("list-view").setAttribute("aria-pressed", String(mode === "list"));
+  $("month-title").textContent = timedDays()
+    ? firstViewDay() +
+      (timedDays() > 1
+        ? " — " + plus(firstViewDay(), timedDays() - 1).slice(5)
+        : "")
+    : monthName(month);
+  for (const name of ["month", "list", "day", "three", "week"]) {
+    const control = $(name + "-view");
+    control.classList.toggle("active", mode === name);
+    control.setAttribute("aria-pressed", String(mode === name));
+  }
+  const unit = { day: "一天", three: "三天", week: "一周" }[mode] || "个月";
+  $("prev").setAttribute("aria-label", "上" + unit);$("next").setAttribute("aria-label","下"+unit);
   const box = $("calendar-body");
-  const viewKey = month + "/" + mode;
+  const viewKey = (timedDays() ? firstViewDay() : month) + "/" + mode;
+  const previousTrack = box.querySelector(".planner-timeline");
+  const previousScroll =
+    lastRenderView === viewKey && previousTrack
+      ? [previousTrack.scrollLeft, previousTrack.scrollTop]
+      : null;
   if (lastRenderView && lastRenderView !== viewKey) reveal(box);
   lastRenderView = viewKey;
   box.replaceChildren();
@@ -158,12 +192,44 @@ function renderCalendar() {
       );
       num.setAttribute("aria-label", d);
       num.setAttribute("aria-pressed", String(d === selected));
+      if (!state.public) {
+        const history = () =>
+          searchEvents(state, edit, { targetDate: d, copied: refresh });
+        num.oncontextmenu = (e) => {
+          e.preventDefault();
+          run(history);
+        };
+        let hold;
+        num.onpointerdown = (e) => {
+          if (e.pointerType === "touch")
+            hold = setTimeout(() => run(history), 550);
+        };
+        num.onpointerup =
+          num.onpointercancel =
+          num.onpointerleave =
+            () => clearTimeout(hold);
+        cell.ondragover = (e) => {
+          if (dragged) {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "copy";
+          }
+        };
+        cell.ondrop = (e) => {
+          e.preventDefault();
+          const source = dragged;
+          dragged = null;
+          if (source) run(() => dropEvent(state, source, d, refresh));
+        };
+      }
       cell.onclick = (e) => {
         if (e.target === cell) pick(d);
       };
       cell.classList.toggle("sunday", local(d).getDay() === 0);
       cell.append(num);
-      const note = [holidayDates[d], display.lunar ? lunar(d, display.lunarFormat) : ""]
+      const note = [
+        holidayDates[d],
+        display.lunar ? lunar(d, display.lunarFormat) : "",
+      ]
         .filter(Boolean)
         .join(" · ");
       if (note) {
@@ -172,7 +238,9 @@ function renderCalendar() {
         caption.onclick = () => pick(d);
         cell.append(caption);
       }
-      const matches = state.events.filter((i) => occurs(i, d));
+      const matches = state.events
+        .filter((i) => occurs(i, d))
+        .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned));
       for (const i of matches.slice(0, 3)) {
         const when = labelTime(i);
         const n = tint(
@@ -186,7 +254,32 @@ function renderCalendar() {
           n.classList.add("shift-time");
           n.replaceChildren(el("span", start), el("span", "–" + end));
         }
-        n.title = i.title + " · " + when;
+        n.title = [
+          i.pinned ? "置顶" : "",
+          i.title,
+          when,
+          i.countdown ? countdownText(i.on) : "",
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        if (i.pinned) n.classList.add("pinned-chip");
+        if(i.conflict){n.classList.add("conflict-chip");n.title+=" · 与我参加的日程时间重叠";}
+        if (
+          !state.public &&
+          state.calendars.some(
+            (c) => c.id === i.calendarId && c.role !== "reader",
+          )
+        ) {
+          n.draggable = true;
+          n.ondragstart = (e) => {
+            dragged = i;
+            e.dataTransfer.setData("text/plain", i.title);
+            e.dataTransfer.effectAllowed = "copyMove";
+          };
+          n.ondragend = () => {
+            dragged = null;
+          };
+        }
         n.setAttribute("aria-label", n.title);
         cell.append(n);
       }
@@ -197,6 +290,17 @@ function renderCalendar() {
       grid.append(cell);
     }
     box.append(grid);
+  } else if (timedDays()) {
+    const track = timeline(
+      firstViewDay(),
+      timedDays(),
+      state.events,
+      edit,
+      labelTime,
+    );
+    box.append(track);
+    if (previousScroll) track.scrollTo(...previousScroll);
+    else track.scrollTop = Number(track.dataset.initialScroll);
   } else {
     const list = el("div", undefined, "agenda");
     let count = 0;
@@ -251,17 +355,12 @@ async function loadEvents() {
   const notes = await holidays(display.holidayRegion);
   if (rev !== revision) return;
   holidayDates = notes;
-  state.events = values
-    .map(stamp)
-    .sort(
-      (a, b) =>
-        a.startDay.localeCompare(b.startDay) ||
-        a.span.kind.localeCompare(b.span.kind) ||
-        (a.span.kind === "timed"
-          ? Date.parse(a.span.start) - Date.parse(b.span.start)
-          : 0) ||
-        a.title.localeCompare(b.title),
-    );
+  // Every view groups by its displayed day, including occurrences continuing from yesterday.
+  state.events = values.map(stamp).sort((a, b) =>
+    (a.addedAt ?? 0) - (b.addedAt ?? 0) ||
+    compareId(a.eventId, b.eventId) || compareId(a.calendarId, b.calendarId) || compareId(a.on, b.on)
+  );
+  markVisibleConflicts(state.events,state.user?.id);
   renderCalendar();
 }
 function rail() {
@@ -330,8 +429,10 @@ async function refresh(initialState) {
     }
     display = await manage("display.detail");
     Object.assign(state, data);
+    state.sundayFirst = display.weekStart === "sunday";
     useAppearance(state.user.id);
     rail();
+    notifications.refresh(state).catch((error) => message(error.message));
   }
   $("workspace").hidden = false;
   if (!share) startUpdates();
@@ -352,6 +453,11 @@ function bind(id, fn) {
 bind("prev", () => move(-1));
 bind("next", () => move(1));
 function move(n) {
+  if (timedDays()) {
+    selected = plus(selected, n * timedDays());
+    month = monthStart(selected);
+    return loadEvents();
+  }
   const d = local(month);
   d.setMonth(d.getMonth() + n);
   month = day(d);
@@ -363,16 +469,65 @@ bind("today", () => {
   month = monthStart(selected);
   return loadEvents();
 });
-bind("month-view", () => {
-  setMobileTools(false);
-  mode = "month";
-  renderCalendar();
-});
-bind("list-view", () => {
-  setMobileTools(false);
-  mode = "list";
-  renderCalendar();
-});
+for (const name of ["month", "list", "day", "three", "week"])
+  bind(name + "-view", () => {
+    setMobileTools(false);
+    const previous = timedDays();
+    mode = name;
+    if (previous !== timedDays()) return loadEvents();
+    renderCalendar();
+  });
+function plannerTools() {
+  const body = modal("日历工具"),
+    list = el("div", undefined, "preference-rows planner-menu");
+  const tools = [
+    [
+      "search",
+      "搜索日程",
+      "按关键词、标签或参与人搜索",
+      () => searchEvents(state, edit),
+    ],
+    ["history", "最新动态", "查看共享成员最近的修改", () => activity(state)],
+    [
+      "memo",
+      "共享备忘",
+      "记录并安排还未定日期的事情",
+      () => memoList(state, refresh, selected),
+    ],
+    [
+      "copy",
+      "从历史日程复制",
+      "复用班次到 " + selected,
+      () =>
+        searchEvents(state, edit, { targetDate: selected, copied: refresh }),
+    ],
+    [
+      "settings",
+      "日历标签",
+      "管理日历的标签名称与颜色",
+      () => manageLabels(state),
+    ],
+    [
+      "upload",
+      "从图片创建日程",
+      "识别图片，逐条核对后导入",
+      () => scanEvents(state, refresh, selected),
+    ],
+    [
+      "share",
+      "分享空闲日期",
+      "圈选日期并生成图片",
+      () => shareAvailability(selected, state.sundayFirst),
+    ],
+  ];
+  for (const [symbol, title, subtitle, open] of tools)
+    list.append(card(symbol, title, subtitle, open));
+  body.append(list);
+}
+$("planner-tools").append(icon("overview"));bind("planner-tools",plannerTools);
+window.addEventListener("timepin-notifications", () =>
+  run(() => notifications.refresh(state)),
+);
 function setMobileTools(open) {
   setAccountMenu(false);
   $("workspace").classList.toggle("tools-open", open);
@@ -459,26 +614,62 @@ function renderSettings() {
   const themeCard = card("sun", "主题与背景", appearanceName(), () => editAppearance(() => themeCard.focus()));
   themeCard.id = "theme-settings";
   const groups = [
-    ["外观",
+    [
+      "外观",
       themeCard,
-      card("calendar", "月历显示",
-        (display.weekStart === "sunday" ? "周日" : "周一") + "起始 · " +
-        (display.weekNumbers ? "显示周数" : "隐藏周数") + " · " + display.fontSize + " px",
-        calendarDisplay)],
-    ["日历与协作",
-      card("people", "日历与团组", state.calendars.length + " 本日历 · " + state.groups.length + " 个团组", () =>
-        pickCollection(state, (k, i) => settings(k, i, state, refresh),
-          () => newCalendar(state, refresh), () => newTeam(refresh)),
+      card(
+        "calendar",
+        "月历显示",
+        (display.weekStart === "sunday" ? "周日" : "周一") +
+          "起始 · " +
+          (display.weekNumbers ? "显示周数" : "隐藏周数") +
+          " · " +
+          display.fontSize +
+          " px",
+        calendarDisplay,
       ),
     ],
-    ["助手与导入", sourceCard,
-      card("sync", "批量导入", "预览并导入 JSON 日程", () => importEvents(state, refresh)),
+    [
+      "日历与协作",
+      card("history", "日程提醒", "参与筛选、每日摘要与浏览器通知", () =>
+        notificationSettings(state),
+      ),
+      card(
+        "people",
+        "日历与团组",
+        state.calendars.length + " 本日历 · " + state.groups.length + " 个团组",
+        () =>
+          pickCollection(
+            state,
+            (k, i) => settings(k, i, state, refresh),
+            () => newCalendar(state, refresh),
+            () => newTeam(refresh),
+          ),
+      ),
     ],
-    ["应用信息", card("info", "关于 TimePin", "版本、作者与安卓下载", aboutTimePin)],
-    ["账号与访问",
-      card("account", "账号资料", state.profile?.displayName || state.user.name, () => editProfile(refresh)),
+    [
+      "助手与导入",
+      sourceCard,
+      card("sync", "批量导入", "预览并导入 JSON 日程", () =>
+        importEvents(state, refresh),
+      ),
+    ],
+    [
+      "应用信息",
+      card("info", "关于 TimePin", "版本、作者与安卓下载", aboutTimePin),
+    ],
+    [
+      "账号与访问",
+      card(
+        "account",
+        "账号资料",
+        state.profile?.displayName || state.user.name,
+        () => editProfile(refresh),
+      ),
       card("key", "账号与安全", state.user.name, () => account(state, refresh)),
-      card("key", "接口令牌", "管理 CLI、机器人和外部工具的访问", () => accessSettings(state)),
+      card("key", "接口令牌", "管理 CLI、机器人和外部工具的访问", () =>
+        accessSettings(state),
+      ),
     ],
   ];
   showSettings(groups);
@@ -504,6 +695,7 @@ window.addEventListener("popstate", () => {
 });
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
+    notifications.stop();
     clearInterval(timer);
     timer = null;
   } else if (!share && !$("dialog").open) run(refresh);
@@ -519,6 +711,7 @@ bind("account", () => setAccountMenu($("account-menu").hidden));
 bind("account-profile", () => { setAccountMenu(false); return editProfile(refresh); });
 bind("account-settings", () => { setAccountMenu(false); openSettings(); });
 bind("account-logout", async () => {
+  notifications.stop();
   await api("logout", {});
   location.replace("/login.html");
 });

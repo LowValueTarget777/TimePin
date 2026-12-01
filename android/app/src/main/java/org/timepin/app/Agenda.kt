@@ -79,12 +79,16 @@ data class Span(val kind: String, val start: String, val end: String, val zone: 
     }
 }
 
-private class Series(val first: LocalDate, rule: JSONObject) {
+internal class Series(val first: LocalDate, rule: JSONObject) {
     val freq = rule.getString("frequency")
     val step = rule.getInt("interval").toLong()
+    private val ordinal = rule.optInt("weekOrdinal")
     val until = rule.optString("until").takeIf { it.isNotEmpty() }?.let { LocalDate.parse(it) }
 
     init {
+        if (rule.has("weekOrdinal")) require(freq == "monthly" && (ordinal in 0..5 || ordinal == -1) && slot(0)==first) {
+            "月重复的星期规则须与首次日程一致"
+        }
         require(
             step in 1..999 &&
                 freq in setOf("daily", "weekly", "monthly", "yearly") &&
@@ -108,21 +112,29 @@ private class Series(val first: LocalDate, rule: JSONObject) {
         return when (freq) {
             "daily" -> first.plusDays(n)
             "weekly" -> first.plusWeeks(n)
-            "monthly" -> first.plusMonths(n)
+            "monthly" -> {
+                val month = first.plusMonths(n)
+                if (ordinal==0) month else {
+                    val weekday=month.with(java.time.temporal.TemporalAdjusters.dayOfWeekInMonth(ordinal,first.dayOfWeek))
+                    if (weekday.month == month.month) weekday else month.withDayOfMonth(1)
+                }
+            }
             else -> first.plusYears(n)
         }
     }
 
     fun valid(day: LocalDate) =
         (until == null || day <= until) &&
-            (freq !in setOf("monthly", "yearly") || day.dayOfMonth == first.dayOfMonth)
+            (if (ordinal!=0) day.dayOfWeek==first.dayOfWeek && (ordinal==-1 || (day.dayOfMonth-1)/7+1==ordinal)
+             else freq !in setOf("monthly", "yearly") || day.dayOfMonth == first.dayOfMonth)
 }
 
 fun normalize(raw: JSONObject): JSONObject {
     val e = raw.copyJson()
     require(
         e.keys().asSequence().all {
-            it in setOf("title", "span", "color", "participants", "repeat", "exceptions")
+            it in setOf("title", "span", "color", "participants", "repeat", "exceptions", "location",
+                "url", "notes", "labelId", "checklist", "countdown", "pinned", "reminderMinutes","detailsVersion")
         }
     )
     require(
@@ -132,6 +144,7 @@ fun normalize(raw: JSONObject): JSONObject {
         "请填写事件标题（最多 512 字）"
     }
     val span = Span.read(e.getJSONObject("span"))
+    checkPlannerFields(e)
     e.put("span", span.json())
     if (e.has("color")) {
         val c = e.getString("color")
@@ -172,17 +185,34 @@ data class Slot(
     val color: String,
     val span: Span,
     val version: Long,
+    val addedAt: Long = 0,
+    val serverCalendarId: String = cal,
+    val reminders: List<Int>? = null,
+    val participants: List<String> = emptyList(),
+    val pinned: Boolean = false,
+    val labelId: String = "",
+    val countdown: Boolean = false,
 ) {
+    val colorArgb: Int get() = android.graphics.Color.parseColor(color)
+
     fun json() =
         obj(
             "eventId" to id,
+            "addedAt" to addedAt,
             "on" to on,
             "title" to title,
             "color" to color,
             "span" to span.json(),
             "version" to version,
+            "reminderMinutes" to reminders?.let { JSONArray(it) },
+            "participants" to participants.takeIf { it.isNotEmpty() }?.let { JSONArray(it) },
+            "pinned" to pinned.takeIf { it },
+            "labelId" to labelId.ifBlank { null },
+            "countdown" to countdown.takeIf { it },
         )
 }
+
+val byAddition = compareByDescending<Slot> { it.pinned }.thenBy { it.addedAt }.thenBy { it.id }.thenBy { it.serverCalendarId }.thenBy { it.on }
 
 fun Store.agenda(
     books: List<Book>,
@@ -196,18 +226,7 @@ fun Store.agenda(
         slots.add(slot)
         require(slots.size <= 10000) { "请缩小日期范围" }
     }
-    return slots.sortedWith(
-        compareBy(
-            { it.span.daysIn(zone).first },
-            { it.span.kind },
-            {
-                if (it.span.kind == "timed") OffsetDateTime.parse(it.span.start).toEpochSecond()
-                else 0L
-            },
-            { it.id },
-            { it.on },
-        )
-    )
+    return slots.sortedWith(compareBy<Slot> { maxOf(from, it.span.daysIn(zone).first) }.then(byAddition))
 }
 
 fun Store.visitAgenda(
@@ -219,18 +238,21 @@ fun Store.visitAgenda(
     visit: (Slot) -> Unit,
 ) {
     require(to.toEpochDay() - from.toEpochDay() in 1..366)
-    val colors = books.associate { it.id to it.color }
+    val calendars = books.associateBy { it.id }
     for (row in
         rows()
             .window(
-                colors.keys.toList(),
+                calendars.keys.toList(),
                 from.minusDays(2).toString(),
                 to.plusDays(2).toString(),
             )) {
+        val book = calendars.getValue(row.cal)
         val rec = JSONObject(row.json)
         val e = rec.getJSONObject("event")
         if (participant.isNotEmpty() && participant !in e.array("participants").strings()) continue
         val base = Span.read(e.getJSONObject("span"))
+        val leads = e.optJSONArray("reminderMinutes")?.let { values -> (0 until values.length()).map(values::getInt) }
+        val attendees = e.array("participants").strings()
         fun append(day: LocalDate, s: Span) {
             val (a, b) = s.daysIn(zone)
             if (a < to && b >= from) {
@@ -240,9 +262,16 @@ fun Store.visitAgenda(
                         row.id,
                         day.toString(),
                         e.getString("title"),
-                        e.optString("color", colors.getValue(row.cal)),
+                        e.optString("color", book.color),
                         s,
                         rec.getLong("version"),
+                        rec.getLong("addedAt"),
+                        book.serverId,
+                        reminders = leads,
+                        participants = attendees,
+                        pinned = e.optBoolean("pinned"),
+                        labelId = e.optString("labelId"),
+                        countdown = e.optBoolean("countdown"),
                     )
                 )
             }

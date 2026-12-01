@@ -13,7 +13,7 @@ var managementSchemas = sync.OnceValues(func() (map[string]*jsonschema.Schema, e
 	c := jsonschema.NewCompiler()
 	result := make(map[string]*jsonschema.Schema)
 	for _, t := range Tools() {
-		if t.Route != "manage" && t.Route != "admin.manage" {
+		if t.Route != "manage" && t.Route != "admin.manage" && t.Route != "workspace" {
 			continue
 		}
 		// The tool schema omits the dispatcher-owned operation name.

@@ -77,7 +77,7 @@ func (c *Client) Call(ctx context.Context, name string, args map[string]any) (Re
 	route := name
 	if t, ok := contract.Find(name); ok {
 		route = t.Route
-		if route == "commands" || route == "manage" || route == "admin.manage" {
+		if route == "commands" || route == "manage" || route == "admin.manage" || route == "workspace" {
 			args["op"] = t.Op
 			if route == "commands" {
 				args["v"] = 1

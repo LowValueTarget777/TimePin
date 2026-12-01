@@ -2,7 +2,7 @@
   "openapi": "3.1.1",
   "info": {
     "title": "TimePin 公共 API",
-    "version": "1.10.0",
+    "version": "1.11.0",
     "description": "实例可将全部 /admin 管理 API 限于局域网直连。连接来源不符时返回 HTTP 403 和 JSON error 字段。个人账号及同步操作沿用各自的认证方式。"
   },
   "servers": [
@@ -11,6 +11,97 @@
     }
   ],
   "paths": {
+    "/ai/scan": {
+      "post": {
+        "operationId": "ai.scan",
+        "summary": "用成员获准使用的实例视觉模型生成图片日程草稿",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "calendarId",
+                  "date",
+                  "timeZone",
+                  "image"
+                ],
+                "properties": {
+                  "calendarId": {
+                    "$ref": "schema.json#/$defs/id"
+                  },
+                  "date": {
+                    "$ref": "schema.json#/$defs/date"
+                  },
+                  "timeZone": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  "image": {
+                    "type": "string",
+                    "maxLength": 4194327,
+                    "pattern": "^data:image/(jpeg|png);base64,"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "逐条核对的候选事件，未写入日历",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "events"
+                  ],
+                  "properties": {
+                    "events": {
+                      "type": "array",
+                      "maxItems": 100,
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "title",
+                          "span"
+                        ],
+                        "properties": {
+                          "title": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 512
+                          },
+                          "span": {
+                            "$ref": "schema.json#/$defs/span"
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "成员未获模型或日历写入权限"
+          },
+          "502": {
+            "description": "模型无法处理图片或返回了无效的草稿"
+          }
+        }
+      }
+    },
     "/ai/actions": {
       "get": {
         "operationId": "ai.actionTools",
@@ -338,6 +429,9 @@
                         "calendar": {
                           "$ref": "#/components/schemas/Calendar"
                         },
+                        "eventOrder": {
+                          "const": "addedAt"
+                        },
                         "changes": {
                           "type": "array",
                           "items": {
@@ -558,6 +652,7 @@
       "post": {
         "operationId": "register",
         "summary": "注册并建立会话",
+        "description": "新成员默认获得实例共用模型的成员授权。实际调用仍要求实例已开启并配置模型，管理员可以按账号撤销授权。",
         "security": [],
         "requestBody": {
           "required": true,
@@ -1190,7 +1285,11 @@
       "get": {
         "operationId": "changes",
         "summary": "获取当前账号可见日历的变更摘要",
-        "security": [{"session": []}],
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "parameters": [],
         "responses": {
           "200": {
@@ -1208,7 +1307,10 @@
             "name": "challenge",
             "in": "query",
             "description": "比较两个入口时由客户端生成的一次性随机值。",
-            "schema": {"type": "string", "pattern": "^[0-9a-fA-F]{32}$"}
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{32}$"
+            }
           }
         ],
         "responses": {
@@ -1219,8 +1321,12 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "eventOrder": {
+                      "const": "addedAt"
+                    },
                     "proof": {
-                      "type": "string", "pattern": "^[0-9a-f]{64}$",
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$",
                       "description": "仅带 challenge 时返回。同一实例对相同随机值返回同一结果。"
                     },
                     "name": {
@@ -1247,7 +1353,11 @@
       "get": {
         "operationId": "ai.tools",
         "summary": "读取所选日历授权的个人模型工具",
-        "security": [{"session": []}],
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "parameters": [
           {
             "name": "calendarId",
@@ -1881,7 +1991,8 @@
                     "format": "binary"
                   },
                   "notes": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "发布者填写的多行纯文本，最多 4096 UTF-8 字节。省略或留空时采用 APK 自带的更新说明。"
                   }
                 }
               }
@@ -2066,6 +2177,59 @@
             "description": "未发布或已撤回"
           }
         }
+      }
+    },
+    "/workspace": {
+      "post": {
+        "operationId": "workspace",
+        "summary": "成员协作、检索与个人通知设置",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Workspace"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "读取列表、事件、成员偏好或写入回执。列表分页返回 items、more、nextBefore。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "当前身份或日历令牌权限不足"
+          },
+          "409": {
+            "description": "基准版本已过期或操作编号已占用"
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-TimePin-User",
+            "in": "header",
+            "required": false,
+            "description": "可选的预期成员编号。共享日历对话框打开后切换了身份时返回 409。",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
       }
     }
   },
@@ -2479,6 +2643,11 @@
                   "type": "integer",
                   "minimum": 1,
                   "maximum": 9007199254740990
+                },
+                "addedAt": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
                 },
                 "sourceVersion": {
                   "type": "integer",
@@ -3623,7 +3792,7 @@
       },
       "instance_accountCreate": {
         "type": "object",
-        "description": "创建成员账号与默认个人日历",
+        "description": "创建成员账号与默认个人日历，并授予实例共用模型的成员权限",
         "properties": {
           "op": {
             "const": "instance.accountCreate"
@@ -3872,7 +4041,10 @@
             "maxLength": 128
           },
           "subjectKind": {
-            "enum": ["user", "group"]
+            "enum": [
+              "user",
+              "group"
+            ]
           },
           "search": {
             "type": "string",
@@ -4699,7 +4871,8 @@
             "type": "integer"
           },
           "notes": {
-            "type": "string"
+            "type": "string",
+            "description": "此包名和构建号实际发布的多行更新说明。没有说明的历史记录返回空串。"
           },
           "sha256": {
             "type": "string",
@@ -4725,6 +4898,727 @@
           "created",
           "published"
         ]
+      },
+      "Workspace": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/WorkspaceActivityList"
+          },
+          {
+            "$ref": "#/components/schemas/WorkspaceEventSearch"
+          },
+          {
+            "$ref": "#/components/schemas/WorkspaceEventCopy"
+          },
+          {
+            "$ref": "#/components/schemas/WorkspaceEventAttend"
+          },
+          {
+            "$ref": "#/components/schemas/WorkspaceThreadList"
+          },
+          {
+            "$ref": "#/components/schemas/WorkspaceThreadPost"
+          },
+          {
+            "$ref": "#/components/schemas/WorkspaceAttachmentGet"
+          },
+          {
+            "$ref": "#/components/schemas/WorkspaceLabelList"
+          },
+          {
+            "$ref": "#/components/schemas/WorkspaceLabelSave"
+          },
+          {
+            "$ref": "#/components/schemas/WorkspaceLabelDelete"
+          },
+          {
+            "$ref": "#/components/schemas/WorkspaceMemoList"
+          },
+          {
+            "$ref": "#/components/schemas/WorkspaceMemoSave"
+          },
+          {
+            "$ref": "#/components/schemas/WorkspaceMemoDelete"
+          },
+          {
+            "$ref": "#/components/schemas/WorkspaceMemoSchedule"
+          },
+          {
+            "$ref": "#/components/schemas/WorkspaceNotificationDetail"
+          },
+          {
+            "$ref": "#/components/schemas/WorkspaceNotificationSave"
+          },
+          {
+            "$ref": "#/components/schemas/WorkspaceEventSplit"
+          },
+          {
+            "$ref": "#/components/schemas/WorkspaceThreadDelete"
+          }
+        ]
+      },
+      "WorkspaceActivityList": {
+        "type": "object",
+        "description": "查看本日历最近十四天的成员动态。",
+        "required": [
+          "op",
+          "calendarId"
+        ],
+        "properties": {
+          "op": {
+            "const": "activity.list"
+          },
+          "calendarId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "before": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "additionalProperties": false
+      },
+      "WorkspaceEventSearch": {
+        "type": "object",
+        "description": "按标题、备注、地点、标签或参与人搜索。省略条件可检索历史日程。",
+        "required": [
+          "op",
+          "calendarId"
+        ],
+        "properties": {
+          "op": {
+            "const": "event.search"
+          },
+          "calendarId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "before": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "labelId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "participantId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "WorkspaceEventCopy": {
+        "type": "object",
+        "description": "将单次事件复制到最多三十个不连续日期。",
+        "required": [
+          "op",
+          "calendarId",
+          "operationId",
+          "eventId",
+          "baseVersion",
+          "dates"
+        ],
+        "properties": {
+          "op": {
+            "const": "event.copy"
+          },
+          "calendarId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "operationId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "eventId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "baseVersion": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "dates": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 30,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "WorkspaceEventAttend": {
+        "type": "object",
+        "description": "当前成员加入或退出事件参与人名单。",
+        "required": [
+          "op",
+          "calendarId",
+          "operationId",
+          "eventId",
+          "baseVersion",
+          "joined"
+        ],
+        "properties": {
+          "op": {
+            "const": "event.attend"
+          },
+          "calendarId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "operationId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "eventId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "baseVersion": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "joined": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "WorkspaceThreadList": {
+        "type": "object",
+        "description": "分页查看事件讨论和附件元数据。",
+        "required": [
+          "op",
+          "calendarId",
+          "eventId"
+        ],
+        "properties": {
+          "op": {
+            "const": "thread.list"
+          },
+          "calendarId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "eventId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "before": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "additionalProperties": false
+      },
+      "WorkspaceThreadPost": {
+        "type": "object",
+        "description": "发布文字、图片或不超过 4 MiB 的文件。",
+        "required": [
+          "op",
+          "calendarId",
+          "operationId",
+          "eventId"
+        ],
+        "properties": {
+          "op": {
+            "const": "thread.post"
+          },
+          "calendarId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "operationId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "eventId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "mime": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "data": {
+            "type": "string",
+            "maxLength": 5592408
+          }
+        },
+        "additionalProperties": false
+      },
+      "WorkspaceAttachmentGet": {
+        "type": "object",
+        "description": "按事件和讨论编号下载拥有读取权限的附件。",
+        "required": [
+          "op",
+          "calendarId",
+          "eventId",
+          "id"
+        ],
+        "properties": {
+          "op": {
+            "const": "attachment.get"
+          },
+          "calendarId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "eventId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "WorkspaceLabelList": {
+        "type": "object",
+        "description": "读取日历的命名颜色标签。",
+        "required": [
+          "op",
+          "calendarId"
+        ],
+        "properties": {
+          "op": {
+            "const": "label.list"
+          },
+          "calendarId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "before": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "additionalProperties": false
+      },
+      "WorkspaceLabelSave": {
+        "type": "object",
+        "description": "创建或更新命名颜色标签。",
+        "required": [
+          "op",
+          "calendarId",
+          "operationId",
+          "baseVersion",
+          "name",
+          "color"
+        ],
+        "properties": {
+          "op": {
+            "const": "label.save"
+          },
+          "calendarId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "operationId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "baseVersion": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "color": {
+            "type": "string",
+            "pattern": "^#[0-9A-Fa-f]{6}$"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "WorkspaceLabelDelete": {
+        "type": "object",
+        "description": "删除没有日程引用的标签。",
+        "required": [
+          "op",
+          "calendarId",
+          "operationId",
+          "id",
+          "baseVersion"
+        ],
+        "properties": {
+          "op": {
+            "const": "label.delete"
+          },
+          "calendarId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "operationId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "baseVersion": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "additionalProperties": false
+      },
+      "WorkspaceMemoList": {
+        "type": "object",
+        "description": "读取未排期的共享备忘。",
+        "required": [
+          "op",
+          "calendarId"
+        ],
+        "properties": {
+          "op": {
+            "const": "memo.list"
+          },
+          "calendarId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "before": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "additionalProperties": false
+      },
+      "WorkspaceMemoSave": {
+        "type": "object",
+        "description": "创建或更新共享备忘。",
+        "required": [
+          "op",
+          "calendarId",
+          "operationId",
+          "baseVersion",
+          "title"
+        ],
+        "properties": {
+          "op": {
+            "const": "memo.save"
+          },
+          "calendarId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "operationId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "baseVersion": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 8192
+          }
+        },
+        "additionalProperties": false
+      },
+      "WorkspaceMemoDelete": {
+        "type": "object",
+        "description": "删除共享备忘。",
+        "required": [
+          "op",
+          "calendarId",
+          "operationId",
+          "id",
+          "baseVersion"
+        ],
+        "properties": {
+          "op": {
+            "const": "memo.delete"
+          },
+          "calendarId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "operationId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "baseVersion": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "additionalProperties": false
+      },
+      "WorkspaceMemoSchedule": {
+        "type": "object",
+        "description": "在一个事务内把未排期备忘转为有日期的事件。",
+        "required": [
+          "op",
+          "calendarId",
+          "operationId",
+          "id",
+          "baseVersion",
+          "span"
+        ],
+        "properties": {
+          "op": {
+            "const": "memo.schedule"
+          },
+          "calendarId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "operationId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "baseVersion": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "span": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "start",
+                  "end"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "date"
+                  },
+                  "start": {
+                    "type": "string",
+                    "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+                  },
+                  "end": {
+                    "type": "string",
+                    "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "start",
+                  "end",
+                  "zone"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "timed"
+                  },
+                  "start": {
+                    "type": "string",
+                    "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[+-][0-9]{2}:[0-9]{2})$"
+                  },
+                  "end": {
+                    "type": "string",
+                    "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[+-][0-9]{2}:[0-9]{2})$"
+                  },
+                  "zone": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  }
+                },
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "WorkspaceNotificationDetail": {
+        "type": "object",
+        "description": "查看当前账号的参与人过滤及每日摘要时间。",
+        "required": [
+          "op"
+        ],
+        "properties": {
+          "op": {
+            "const": "notification.detail"
+          }
+        },
+        "additionalProperties": false
+      },
+      "WorkspaceNotificationSave": {
+        "type": "object",
+        "description": "设置当前账号的参与人过滤及每日摘要时间，空时间表示关闭。",
+        "required": [
+          "op",
+          "operationId",
+          "participantsOnly",
+          "digestTime"
+        ],
+        "properties": {
+          "op": {
+            "const": "notification.save"
+          },
+          "operationId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "participantsOnly": {
+            "type": "boolean"
+          },
+          "digestTime": {
+            "type": "string",
+            "pattern": "^($|([01][0-9]|2[0-3]):[0-5][0-9])$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "WorkspaceEventSplit": {
+        "type": "object",
+        "description": "按原发生日期修改或取消本次及以后的重复日程，保留已有例外。",
+        "required": [
+          "op",
+          "calendarId",
+          "operationId",
+          "eventId",
+          "baseVersion",
+          "on"
+        ],
+        "properties": {
+          "op": {
+            "const": "event.split"
+          },
+          "calendarId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "operationId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "eventId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "baseVersion": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "on": {
+            "$ref": "schema.json#/$defs/date"
+          },
+          "cancel": {
+            "const": true
+          },
+          "event": {
+            "$ref": "schema.json#/$defs/event"
+          },
+          "followingId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "cancel"
+            ]
+          },
+          {
+            "required": [
+              "event"
+            ]
+          }
+        ],
+        "additionalProperties": false
+      },
+      "WorkspaceThreadDelete": {
+        "type": "object",
+        "description": "作者或日历管理者删除指定讨论及附件，立即解除下载并释放配额。",
+        "properties": {
+          "op": {
+            "const": "thread.delete"
+          },
+          "calendarId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "eventId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "operationId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          }
+        },
+        "required": [
+          "op",
+          "calendarId",
+          "eventId",
+          "id",
+          "operationId"
+        ],
+        "additionalProperties": false
       }
     }
   }

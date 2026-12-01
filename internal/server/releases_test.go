@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -61,7 +62,7 @@ func TestReleaseDistribution(t *testing.T) {
 			t.Fatalf("publish %d %s", res.StatusCode, b)
 		}
 	}
-	create := func(pkg string, code int) []byte {
+	create := func(pkg string, code int, notes ...string) []byte {
 		var body bytes.Buffer
 		z := zip.NewWriter(&body)
 		// Use a stored multi-chunk entry so download exercises chunk boundaries.
@@ -76,21 +77,31 @@ func TestReleaseDistribution(t *testing.T) {
 				w.Write(make([]byte, releaseChunk))
 			}
 		}
+		if len(notes) > 0 {
+			w, err := z.Create("assets/timepin-release-notes.txt")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = io.WriteString(w, notes[0]); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if e := z.Close(); e != nil {
 			t.Fatal(e)
 		}
 		return body.Bytes()
 	}
-	pkg := create("org.timepin.app", 2)
+	const override = "第一条：更新入口\n第二条：可以回看"
+	pkg := create("org.timepin.app", 2, "上游发布说明")
 	hash := sha256.Sum256(pkg)
 	upload(member, pkg, "", 401)
 	upload(admin, []byte("invalid"), "", 400)
 	upload(admin, create("org.timepin.app", 1), "", 200)
-	upload(admin, pkg, "新版", 200)
-	upload(admin, pkg, "新版", 200)
+	upload(admin, pkg, override, 200)
+	upload(admin, pkg, override, 200)
 	upload(admin, pkg, "异文", 409)
 	r := h.send(member, latest, nil, 200)["release"].(obj)
-	if r["sha256"] != hex.EncodeToString(hash[:]) || r["versionCode"] != 2.0 {
+	if r["sha256"] != hex.EncodeToString(hash[:]) || r["versionCode"] != 2.0 || r["notes"] != override {
 		t.Fatal(r)
 	}
 	h.send(newClient(), file, nil, 401)
@@ -107,9 +118,9 @@ func TestReleaseDistribution(t *testing.T) {
 	for range 2 {
 		h.send(admin, withdraw, obj{}, 200)
 	}
-	upload(admin, pkg, "新版", 200)
+	upload(admin, pkg, override, 200)
 	h.send(member, file, nil, 404)
-	if r := h.send(member, latest, nil, 200)["release"].(obj); r["versionCode"] != 1.0 {
+	if r := h.send(member, latest, nil, 200)["release"].(obj); r["versionCode"] != 1.0 || r["notes"] != "" {
 		t.Fatal(r)
 	}
 	var n int
@@ -117,10 +128,15 @@ func TestReleaseDistribution(t *testing.T) {
 		t.Fatal("duplicate audit", n, err)
 	}
 	const community = "org.timepin.app.community"
-	communityAPK := create(community, 2)
+	// Match a full 4096-byte UTF-8 note, including a line break and multi-byte characters.
+	bundled := strings.Repeat("新", 1363) + "\n第二"
+	communityAPK := create(community, 2, bundled)
 	upload(admin, create("org.example.unsupported", 3), "", 400)
-	upload(admin, communityAPK, "community", 200)
-	if r := h.send(member, "releases/"+community+"/latest", nil, 200)["release"].(obj); r["packageName"] != community || r["versionCode"] != 2.0 {
+	upload(admin, create(community, 3, bundled+"!"), "", 400)
+	upload(admin, create(community, 3, "\xff"), "", 400)
+	upload(admin, communityAPK, "   ", 200)
+	upload(admin, communityAPK, "", 200)
+	if r := h.send(member, "releases/"+community+"/latest", nil, 200)["release"].(obj); r["packageName"] != community || r["versionCode"] != 2.0 || r["notes"] != bundled {
 		t.Fatal(r)
 	}
 	if r := h.send(member, latest, nil, 200)["release"].(obj); r["versionCode"] != 1.0 {
@@ -135,5 +151,13 @@ func TestReleaseDistribution(t *testing.T) {
 	if err != nil || res.StatusCode != 200 || !bytes.Equal(got, communityAPK) ||
 		res.Header.Get("Content-Disposition") != `attachment; filename="TimePin-community-2.apk"` {
 		t.Fatal("community download", err)
+	}
+	// A release published before bundled notes were supported is immutable on retry.
+	if _, err := db.Exec("UPDATE android_releases SET notes='' WHERE package=? AND code=2", community); err != nil {
+		t.Fatal(err)
+	}
+	upload(admin, communityAPK, "", 200)
+	if r := h.send(member, "releases/"+community+"/latest", nil, 200)["release"].(obj); r["notes"] != "" {
+		t.Fatal("retry changed a previously published release")
 	}
 }

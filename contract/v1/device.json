@@ -1,4 +1,12 @@
 {
+  "updates.detail": {
+    "type":"object","description":"读取当前手机、已登录实例和账号是否跳过指定安卓构建的自动更新提示。返回 versionCode 和 skipped，离线可读。",
+    "properties":{"versionCode":{"type":"integer","minimum":1,"maximum":2147483647}},"required":["versionCode"],"additionalProperties":false
+  },
+  "updates.skip": {
+    "type":"object","description":"跳过当前账号在本机的指定新构建提示。versionCode 为高于已安装版本的整数构建号，重复操作返回相同结果。手动检查仍可安装。",
+    "properties":{"versionCode":{"type":"integer","minimum":1,"maximum":2147483647}},"required":["versionCode"],"additionalProperties":false
+  },
   "drafts.list": {
     "type":"object","description":"分页读取当前手机、登录账号与实例的待处理草稿目录，含已撤权日历。每页最多 30 条，next 用作下一页的 after。离线可用。",
     "properties":{"after":{"type":"integer","minimum":0}},"required":[],"additionalProperties":false
@@ -16,18 +24,18 @@
     "properties":{"url":{"type":"string","minLength":1,"maxLength":2048}},"required":["url"],"additionalProperties":false
   },
   "background.detail": {
-    "type": "object", "description": "读取安卓设备的背景。省略 widgetId 表示应用，返回 mode、color 和 hasPhoto。",
+    "type": "object", "description": "读取安卓设备的背景。省略 widgetId 表示应用，返回 mode、color 和 hasPhoto，应用还返回 theme，组件还返回事件彩色背景开关 eventBackground。",
     "properties": {"widgetId": {"type": "integer", "minimum": 1}}, "required": [], "additionalProperties": false
   },
   "background.update": {
-    "type": "object", "description": "设置安卓应用或指定组件背景。frost 为雾光，solid 为纯色，photo 重用该位置已选择的照片，follow 仅用于组件。",
-    "properties": {"widgetId": {"type": "integer", "minimum": 1}, "mode": {"enum": ["follow","frost","solid","photo"]}, "color": {"type":"string","pattern":"^#[0-9A-Fa-f]{6}$"}},
-    "required": ["mode"], "additionalProperties": false
+    "type": "object", "description": "设置安卓应用或指定组件外观。frost 为雾光，solid 为纯色，photo 重用照片，follow 跟随应用、system 跟随系统亮暗、glass 为透明玻璃。应用可单独更新 theme。指定 widgetId 时可独立设置 eventBackground，控制日程是否使用事件色作底色，默认开启。",
+    "properties": {"widgetId": {"type": "integer", "minimum": 1}, "mode": {"enum": ["follow","frost","solid","photo","system","glass"]}, "theme": {"enum":["system","dark","light","frost","glass"]}, "color": {"type":"string","pattern":"^#[0-9A-Fa-f]{6}$"}, "eventBackground":{"type":"boolean"}},
+    "required": [], "anyOf":[{"required":["mode"]},{"required":["theme"]},{"required":["widgetId","eventBackground"]}], "dependentRequired":{"eventBackground":["widgetId"]}, "additionalProperties": false
   },
   "background.photo": {
     "type": "object", "description": "导入设备私有照片并设为背景。image 为长边不超过 1280 像素的图片 Base64。",
-    "properties": {"widgetId": {"type":"integer","minimum":1}, "image":{"type":"string","minLength":1,"maxLength":524288}},
-    "required": ["image"], "additionalProperties": false
+    "properties": {"widgetId": {"type":"integer","minimum":1}, "image":{"type":"string","minLength":1,"maxLength":524288}, "eventBackground":{"type":"boolean"}},
+    "required": ["image"], "dependentRequired":{"eventBackground":["widgetId"]}, "additionalProperties": false
   },
   "display.detail": {
     "type": "object",
@@ -174,9 +182,11 @@
     "additionalProperties": false
   },
   "widgets.update": {
-    "description": "设置指定桌面组件所显示的日历",
+    "description": "设置组件日历和范围。月历接受 month/week，近期日程接受 agenda/day；周或日可定位日期，选择今天恢复自动换日。",
     "type": "object",
     "properties": {
+      "view": {"enum":["month","week","agenda","day"]},
+      "date": {"type":"string","pattern":"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
       "widgetId": {
         "type": "integer",
         "minimum": 1

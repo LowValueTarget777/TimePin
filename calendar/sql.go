@@ -211,6 +211,9 @@ func ExecuteSQL(ctx context.Context, tx *sql.Tx, info Calendar, p Principal, raw
 		if err != nil {
 			return nil, err
 		}
+		if err = RecordActivity(tx, p.ID, cmd.Op, prev, r); err != nil {
+			return nil, err
+		}
 		if cmd.Op == "import.commit" {
 			var previous any
 			if prev.Version > 0 {

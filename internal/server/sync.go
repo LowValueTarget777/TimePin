@@ -19,12 +19,13 @@ type pullRequest struct {
 }
 
 type pullPage struct {
-	Status   string            `json:"status"`
-	Calendar *calendarView     `json:"calendar,omitempty"`
-	Changes  []json.RawMessage `json:"changes"`
-	Cursor   string            `json:"cursor"`
-	More     bool              `json:"more"`
-	Sources  map[string]int64  `json:"sources,omitempty"`
+	EventOrder string            `json:"eventOrder"`
+	Status     string            `json:"status"`
+	Calendar   *calendarView     `json:"calendar,omitempty"`
+	Changes    []json.RawMessage `json:"changes"`
+	Cursor     string            `json:"cursor"`
+	More       bool              `json:"more"`
+	Sources    map[string]int64  `json:"sources,omitempty"`
 }
 
 // initial skips tombstones that already existed when an empty replica started.
@@ -109,7 +110,7 @@ func (a *App) syncPull(w http.ResponseWriter, r *http.Request) (any, error) {
 		} else if !valid || c.after > high || c.initial > high {
 			return nil, problem{409, "同步游标失效，请重新建立副本"}
 		}
-		page := pullPage{Status: "ok", Changes: []json.RawMessage{}}
+		page := pullPage{EventOrder: "addedAt", Status: "ok", Changes: []json.RawMessage{}}
 		meta, err := json.Marshal(cal)
 		if err != nil {
 			return nil, err

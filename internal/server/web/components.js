@@ -1,6 +1,9 @@
 import { action, el } from "./ui.js";
 
 const paths = {
+  search: "M16 16l5 5m-3-11a8 8 0 1 1-16 0 8 8 0 0 1 16 0",
+  memo: "M5 3h14v12l-6 6H5zM13 21v-6h6M8 7h8m-8 4h6",
+  copy: "M8 8h12v13H8zM4 16V3h12",
   info: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zm0-11v6m0-10v1",
   upload: "M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5",
   sun: "M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0",

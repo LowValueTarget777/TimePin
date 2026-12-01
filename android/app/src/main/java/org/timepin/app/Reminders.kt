@@ -9,6 +9,7 @@ import android.os.Build
 import androidx.room.InvalidationTracker
 import java.time.*
 import java.util.concurrent.atomic.AtomicBoolean
+import org.json.JSONObject
 
 object Reminders {
     private const val CHANNEL = "calendar-events"
@@ -21,6 +22,25 @@ object Reminders {
     fun minutes(c: Context) = prefs(c).getInt("minutes", 15)
 
     fun muted(c: Context) = prefs(c).getStringSet("muted", emptySet()).orEmpty().toSet()
+
+    data class Options(val participantsOnly: Boolean = false, val digestTime: String = "") {
+        fun json() = obj("participantsOnly" to participantsOnly, "digestTime" to digestTime)
+    }
+    private fun key(a: Account?) = if (a==null) "local-options" else "options-" + hash(a.origin,a.user)
+    fun options(c: Context, a: Account?): Options {
+        val stored = JSONObject(prefs(c).getString(key(a),"{}")!!)
+        return Options(stored.optBoolean("participantsOnly"),stored.optString("digestTime"))
+    }
+    @Synchronized
+    fun acceptOptions(c: Context, a: Account?, value: JSONObject) {
+        val p = Options(value.getBoolean("participantsOnly"), value.getString("digestTime"))
+        require(p.digestTime.isEmpty() || p.digestTime.matches(Regex("([01][0-9]|2[0-3]):[0-5][0-9]")))
+        if (p == options(c,a)) return
+        prefs(c).edit().putString(key(a),p.json().toString())
+            .putLong("configVersion",prefs(c).getLong("configVersion",0L)+1)
+            .putLong("checked",System.currentTimeMillis()).apply()
+        if (enabled(c)) queue(c)
+    }
 
     @Synchronized
     fun configure(
@@ -111,21 +131,34 @@ object Reminders {
             return
         }
         val zone = ZoneId.systemDefault()
-        val lead = minutes(c) * 60000L
+        val account = Account.read(c)
+        val options = options(c,account)
+        val participant = if (options.participantsOnly) (account?.user ?: "local") else ""
+        val fallback = listOf(minutes(c))
         val since = prefs(c).getLong("checked", now).coerceIn(now - 86400000L, now)
         val horizon = now + 7 * 86400000L
         fun day(time: Long) = Instant.ofEpochMilli(time).atZone(zone).toLocalDate()
         var next = Long.MAX_VALUE
-        db.visitAgenda(books, day(since + lead), day(horizon + lead).plusDays(1), zone) { slot ->
+        val today = day(now)
+        var countToday = 0
+        val digestTitles = mutableListOf<String>()
+        // Event overrides can be set up to four weeks ahead. Expand a bounded window once.
+        db.visitAgenda(books, day(since), day(horizon).plusDays(29), zone, participant) { slot ->
+            if (options.digestTime.isNotEmpty() && today in slot.span.daysIn(zone).let { it.first..it.second }) {
+                countToday++
+                if (digestTitles.size < 3) digestTitles.add(slot.title)
+            }
             val starts =
                 if (slot.span.kind == "date") slot.span.first.atTime(9, 0).atZone(zone).toInstant()
                 else OffsetDateTime.parse(slot.span.start).toInstant()
-            val due = starts.toEpochMilli() - lead
-            if (due > now) {
-                next = minOf(next, due)
-                return@visitAgenda
+            // If the phone slept through several alerts, deliver the most recent due one.
+            var dueNow: Long? = null
+            for (minutes in slot.reminders ?: fallback) {
+                val due = starts.toEpochMilli() - minutes * 60000L
+                if (due > now) next = minOf(next, due)
+                else if (due > since) dueNow = maxOf(dueNow ?: due, due)
             }
-            if (due <= since) return@visitAgenda
+            if (dueNow == null) return@visitAgenda
             val ends =
                 if (slot.span.kind == "date") slot.span.last.atStartOfDay(zone).toInstant()
                 else OffsetDateTime.parse(slot.span.end).toInstant()
@@ -161,7 +194,6 @@ object Reminders {
                     .setContentTitle(slot.title)
                     .setContentText(body)
                     .setAutoCancel(true)
-                    .setOnlyAlertOnce(true)
                     .setContentIntent(
                         PendingIntent.getActivity(
                             c,
@@ -177,14 +209,30 @@ object Reminders {
                         PackageManager.PERMISSION_GRANTED
             )
                 synchronized(this) {
-                    if (prefs(c).getLong("configVersion", 0L) == generation)
+                    if (prefs(c).getLong("configVersion", 0L) == generation && Account.read(c)==account)
                         manager.notify(key.toString(), 1, alert)
                 }
         }
         synchronized(this) {
-            if (prefs(c).getLong("configVersion", 0L) != generation) return
+            if (prefs(c).getLong("configVersion", 0L) != generation || Account.read(c) != account) return
+            if (options.digestTime.isNotEmpty()) {
+                val clock = LocalTime.parse(options.digestTime)
+                val due = today.atTime(clock).atZone(zone).toInstant().toEpochMilli()
+                val upcoming = if (due > now) due else today.plusDays(1).atTime(clock).atZone(zone).toInstant().toEpochMilli()
+                next = minOf(next, upcoming)
+                if (due > since && due <= now) {
+                    val open = Intent(c,MainActivity::class.java).setAction("org.timepin.OPEN")
+                        .setData(Uri.parse("timepin://digest/$today")).putExtra("day",today.toString())
+                    val alert = Notification.Builder(c,CHANNEL).setSmallIcon(R.drawable.ic_calendar)
+                        .setContentTitle("今日日程 · ${countToday} 项")
+                        .setContentText(digestTitles.joinToString(" · ").ifEmpty { "今天没有安排" })
+                        .setContentIntent(PendingIntent.getActivity(c,0,open,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+                        .setAutoCancel(true).build()
+                    manager.notify("daily-summary",2,alert)
+                }
+            }
             prefs(c).edit().putLong("checked", now).apply()
-            if (next == Long.MAX_VALUE)
+            if (next >= horizon)
                 alarms.setWindow(AlarmManager.RTC, horizon - 3600000L, 3600000L, signal)
             else if (Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()) {
                 try {

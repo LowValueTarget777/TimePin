@@ -12,11 +12,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal class DeviceCommands(private val c: Context) {
+    val plannerTools by lazy { c.assets.open("workspace.json").bufferedReader().use { JSONObject(it.readText()) } }
     val schemas by lazy {
-        c.assets.open("device.json").bufferedReader().use { JSONObject(it.readText()) }
+        c.assets.open("device.json").bufferedReader().use { JSONObject(it.readText()) }.apply {
+            for(name in plannerTools.keys()) put(name,plannerTools.getJSONObject(name))
+        }
     }
 
-    fun readOnly(op: String) = op.endsWith(".detail") || op == "system.list" || op == "drafts.list"
+    fun readOnly(op: String) = op.endsWith(".detail") || op.endsWith(".list") || op=="event.search"
 
     fun syncStatus(db: Store, book: Book): JSONObject = db.atomic {
         val sql = db.rows()
@@ -39,7 +42,22 @@ internal class DeviceCommands(private val c: Context) {
     fun run(op: String, args: JSONObject): JSONObject {
         Contract.check(schemas.getJSONObject(op), args)
         val db = Store.get(c)
+        if (plannerTools.has(op)) {
+            val b=db.accountBooks(c).find { it.id==args.getString("calendarId") && it.role!="none" } ?: error("日历不可用")
+            val result=plannerRequest(c,b,Account.read(c),op,args)
+            if (!readOnly(op)) {
+                Widgets.refresh(c,setOf(b.id))
+                if (b.origin.isNotEmpty()) Sync.retryWhenOnline(c)
+            }
+            return result
+        }
         return when (op) {
+            "updates.detail", "updates.skip" -> {
+                val account = Account.read(c) ?: error("请先登录实例")
+                val code = args.getLong("versionCode")
+                if (op == "updates.skip") UpdatePrompts.skip(c, account, code)
+                obj("versionCode" to code, "skipped" to UpdatePrompts.isSkipped(c, account, code))
+            }
             "drafts.list", "drafts.detail" -> {
                 val account = Account.read(c) ?: error("请先登录实例")
                 db.atomic {
@@ -89,7 +107,7 @@ internal class DeviceCommands(private val c: Context) {
                     }
                     if (id == 0) c.contentResolver.notifyChange(Uri.parse("content://" + c.packageName + ".device"), null)
                 }
-                Backdrops.read(c,id).detail()
+                Backdrops.detail(c,id)
             }
             "widgets.detail", "widgets.update" -> {
                 val installed = Widgets.installed(c)
@@ -99,6 +117,9 @@ internal class DeviceCommands(private val c: Context) {
                     val kind = installed[id] ?: error("组件已被移除")
                     val ids = args.getJSONArray("calendarIds").strings().toSet()
                     require(ids.all { cal -> books.any { it.id == cal } }) { "日历不可用" }
+                    if (args.has("view") || args.has("date")) Widgets.setViewMode(c,id,kind=="month",
+                        args.optString("view",Widgets.viewMode(c,id,kind=="month")),
+                        args.optString("date").takeIf { it.isNotEmpty() }?.let(LocalDate::parse))
                     Widgets.save(c, id, ids)
                     Widgets.render(c,id,kind == "month")
                     return obj("ok" to true)
@@ -108,7 +129,10 @@ internal class DeviceCommands(private val c: Context) {
                     obj("widgetId" to id, "kind" to kind, "calendarIds" to JSONArray(books.filter {
                         selected?.contains(it.id) ?: it.visible
                     }.map { it.id })).apply {
-                        put("background",Backdrops.read(c,id).detail())
+                        put("background",Backdrops.detail(c,id))
+                        val view = Widgets.viewMode(c,id,kind=="month")
+                        put("view",view)
+                        if (view in setOf("week","day")) put("date",Widgets.anchorDay(c,id,LocalDate.now()).toString())
                     }
                 }))
             }
@@ -197,6 +221,7 @@ internal class DeviceCommands(private val c: Context) {
                     require(live.origin == b.origin && live.user == b.user) { "日历归属已变化" }
                     for (op in sql.queue(id)) { sql.detach(op.seq); sql.dequeue(op.seq) }
                     sql.clearEvents(id)
+                    sql.clearMaterials(id)
                     sql.clearReceipts(id)
                     sql.clearBatches(id)
                     sql.clearObservations(id)

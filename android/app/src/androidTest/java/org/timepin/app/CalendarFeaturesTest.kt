@@ -9,6 +9,7 @@ import android.provider.CalendarContract.Events
 import android.test.InstrumentationTestCase
 import java.time.*
 import java.util.Locale
+import org.json.JSONObject
 
 class CalendarFeaturesTest : InstrumentationTestCase() {
     fun testSystemSourceRoundTrip() = withSource { id ->
@@ -261,7 +262,7 @@ class CalendarFeaturesTest : InstrumentationTestCase() {
         val name = "qa-import-migration-" + uid()
         val book = Book("system-upgrade", "升级日历", "#118844")
         fun open() = androidx.room.Room.databaseBuilder(ctx, Store::class.java, name)
-            .addMigrations(Store.systemImportMigration, Store.replicaMigration).build()
+            .addMigrations(Store.systemImportMigration, Store.replicaMigration, Store.additionMigration, Store.plannerMigration).build()
         try {
             val db = open()
             try {
@@ -269,9 +270,16 @@ class CalendarFeaturesTest : InstrumentationTestCase() {
                 requireOk(Commands(db).run(book, obj("v" to 1,"op" to "event.create","operationId" to uid(),
                     "calendarId" to book.id,"eventId" to "shift","event" to obj("title" to "旧班次",
                     "span" to obj("kind" to "date","start" to "2026-11-20","end" to "2026-11-21")))))
+                val original = JSONObject(db.rows().entry(book.id, "shift")!!.json).getJSONObject("event")
+                val cmd = obj("v" to 1, "op" to "event.create", "operationId" to uid(), "calendarId" to book.id,
+                    "eventId" to "a-later", "event" to original)
+                requireOk(Commands(db).run(book, cmd))
+                requireOk(Commands(db).run(book, cmd.put("op", "event.replace").put("eventId", "shift")
+                    .put("operationId", uid()).put("baseVersion", 1)))
             } finally { db.close() }
             android.database.sqlite.SQLiteDatabase.openDatabase(ctx.getDatabasePath(name).path, null, 0).use {
                 it.execSQL("DROP TABLE system_observations")
+                it.execSQL("DROP TABLE planner_materials")
                 it.execSQL("ALTER TABLE books RENAME TO books_new")
                 it.execSQL("CREATE TABLE books (id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL, visible INTEGER NOT NULL, origin TEXT NOT NULL, user TEXT NOT NULL, role TEXT NOT NULL, cursor TEXT NOT NULL, publication TEXT NOT NULL)")
                 it.execSQL("INSERT INTO books SELECT id,name,color,visible,origin,user,role,cursor,publication FROM books_new")
@@ -281,9 +289,12 @@ class CalendarFeaturesTest : InstrumentationTestCase() {
             val upgraded = open()
             try {
                 assertEquals(book,upgraded.rows().book(book.id))
-                assertNotNull(upgraded.rows().entry(book.id,"shift"))
+                val first = JSONObject(upgraded.rows().entry(book.id,"shift")!!.json)
+                val second = JSONObject(upgraded.rows().entry(book.id,"a-later")!!.json)
+                assertTrue(first.getLong("addedAt") < second.getLong("addedAt"))
+                assertEquals(2, first.getInt("version"))
                 assertTrue(upgraded.rows().observations(book.id,listOf("shift")).isEmpty())
-                assertEquals(3,upgraded.openHelper.readableDatabase.version)
+                assertEquals(5,upgraded.openHelper.readableDatabase.version)
             } finally { upgraded.close() }
         } finally { ctx.deleteDatabase(name) }
     }

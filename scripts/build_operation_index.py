@@ -81,7 +81,8 @@ def render(api, tools, device):
     sections = [
         ("账号状态、事件和导入批次", ("state", "batches", "event_", "import_")),
         ("日历、团组、邀请和访问令牌", ("calendar_", "group_", "invite_", "token_")),
-        ("个人设置", ("display_", "profile_")),
+        ("成员动态、标签、共享备忘与事件讨论", ("activity_", "label_", "memo_", "thread_", "attachment_")),
+        ("个人设置", ("display_", "profile_", "notification_")),
         ("实例后台", ("instance_", "model_")),
     ]
     emitted = set()

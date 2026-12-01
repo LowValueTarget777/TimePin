@@ -46,6 +46,10 @@ func TestInstanceAdministration(t *testing.T) {
 		t.Fatal("console logout ended personal session")
 	}
 	bob := h.send(member, "register", create("member"), 200)
+	ai := func() bool { return h.send(member, "state", nil, 200)["ai"].(obj)["enabled"].(bool) }
+	if ai() {
+		t.Fatal("registration enabled the unconfigured instance model")
+	}
 	h.send(member, "manage", obj{"op": "instance.detail"}, 403)
 	h.manage(member, "instance.registration", obj{"enabled": false}, 403)
 	h.send(member, "admin/manage", obj{"op": "instance.detail"}, 401)
@@ -57,9 +61,14 @@ func TestInstanceAdministration(t *testing.T) {
 	if strings.Contains(string(raw), "instance-test-secret") || detail["model"].(obj)["hasKey"] != true {
 		t.Fatal("model key projection")
 	}
-	ai := func() bool { return h.send(member, "state", nil, 200)["ai"].(obj)["enabled"].(bool) }
+	if !ai() {
+		t.Fatal("new member did not receive the default grant")
+	}
+	h.console(root, "model.grant", obj{"subject": "member", "enabled": false}, 200)
+	h.send(member, "logout", obj{}, 200)
+	h.send(member, "login", create("member"), 200)
 	if ai() {
-		t.Fatal("new configuration granted a member")
+		t.Fatal("login restored a revoked grant")
 	}
 	h.console(root, "model.grant", obj{"subject": "member", "enabled": true}, 200)
 	if !ai() {

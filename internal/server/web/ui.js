@@ -35,7 +35,7 @@ export async function run(fn, button) {
     if (button) button.disabled = false;
   }
 }
-export async function api(path, data, { signal, readStream } = {}) {
+export async function api(path, data, { signal, readStream, expectedUser } = {}) {
   const options =
     data === undefined
       ? {}
@@ -45,6 +45,7 @@ export async function api(path, data, { signal, readStream } = {}) {
           body: JSON.stringify(data),
         };
   if (readStream) options.headers = { ...options.headers, Accept: "text/event-stream" };
+  if (expectedUser) options.headers = { ...options.headers, "X-TimePin-User":expectedUser };
   const r = await fetch("/api/v1/" + path, { ...options, signal, cache: "no-store" });
   if (r.ok && readStream && r.headers.get("content-type")?.startsWith("text/event-stream"))
     return readStream(r);

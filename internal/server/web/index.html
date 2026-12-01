@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="/app.css" />
     <link id="dark-palette" rel="stylesheet" href="/dark.css" media="not all" />
     <link rel="stylesheet" href="/appearance.css" />
+    <link rel="stylesheet" href="/planner.css" />
     <script src="/app.js" type="module"></script>
   </head>
   <body>
@@ -57,6 +58,7 @@
             <div class="month-heading"><h1 id="month-title"></h1><button id="display-open" aria-label="月历显示设置" title="月历显示设置"></button></div>
           </div>
           <div class="toolbar">
+            <button id="planner-tools" aria-label="日历工具" title="日历工具" aria-haspopup="dialog"></button>
             <button id="mobile-chat" class="chat-tool" aria-label="日历助手" aria-haspopup="dialog" title="日历助手"></button>
             <button id="prev" aria-label="上个月">‹</button
             ><button id="today">今天</button
@@ -64,6 +66,7 @@
             <div class="switch">
               <button id="month-view">月历</button
               ><button id="list-view">日程</button>
+              <button id="day-view">单日</button><button id="three-view">三日</button><button id="week-view">周历</button>
               <button
                 id="mobile-tools"
                 aria-controls="calendar-section group-section"

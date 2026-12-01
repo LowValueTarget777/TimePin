@@ -46,20 +46,14 @@
             <intent-filter>
                 <action
                     android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action
-                    android:name="android.intent.action.DATE_CHANGED" />
-                <action android:name="android.intent.action.LOCALE_CHANGED" />
-                <action
-                    android:name="android.intent.action.TIMEZONE_CHANGED" />
-                <action
-                    android:name="android.intent.action.TIME_SET" />
-                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/month_widget" />
         </receiver>
         <provider android:name=".UpdateFileProvider" android:authorities="${applicationId}.updates"
+            android:exported="false" android:grantUriPermissions="true" />
+        <provider android:name=".CalendarMediaProvider" android:authorities="${applicationId}.calendar-media"
             android:exported="false" android:grantUriPermissions="true" />
         <provider android:name=".DeviceCommandProvider" android:authorities="${applicationId}.device" android:permission="android.permission.DUMP" android:exported="true" />
         <receiver
@@ -69,17 +63,21 @@
             <intent-filter>
                 <action
                     android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action
-                    android:name="android.intent.action.DATE_CHANGED" />
-                <action
-                    android:name="android.intent.action.TIMEZONE_CHANGED" />
-                <action
-                    android:name="android.intent.action.TIME_SET" />
-                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/agenda_widget" />
+        </receiver>
+        <receiver android:name=".WidgetDayReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.DATE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.LOCALE_CHANGED" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
         </receiver>
         <receiver android:name=".ReminderReceiver" android:exported="false">
             <intent-filter>

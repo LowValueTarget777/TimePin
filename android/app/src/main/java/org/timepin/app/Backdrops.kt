@@ -29,7 +29,21 @@ internal object Backdrops {
             p.getString("back-color-$id", colors.first())!!, p.getString("back-photo-$id", "")!!)
     }
 
-    fun resolve(c: Context, id: Int): Backdrop = read(c, id).let { if (it.mode == "follow") read(c) else it }
+    fun eventBackground(c: Context, id: Int) = prefs(c).getBoolean("event-background-$id", true)
+
+    fun detail(c: Context, id: Int) = read(c, id).detail().apply {
+        if (id == 0) put("theme", c.calendarMode()) else put("eventBackground", eventBackground(c, id))
+    }
+
+    fun followed(c: Context): Backdrop = when (c.calendarMode()) {
+        "system" -> Backdrop("system")
+        "glass" -> Backdrop("glass")
+        "dark" -> Backdrop("solid","#23302C")
+        "light" -> Backdrop("solid","#FAF9F3")
+        else -> read(c)
+    }
+
+    fun resolve(c: Context, id: Int): Backdrop = read(c,id).let { if (it.mode == "follow") followed(c) else it }
 
     fun encode(bitmap: Bitmap): ByteArray {
         val scale = minOf(1f, 640f / max(bitmap.width, bitmap.height))
@@ -43,8 +57,12 @@ internal object Backdrops {
 
     @Synchronized fun save(c: Context, id: Int, args: JSONObject) {
         val old = read(c, id)
-        val mode = args.getString("mode")
-        require(mode in setOf("frost", "photo", "solid") || mode == "follow" && id > 0) { "背景模式无效" }
+        require(args.has("mode") || args.has("theme") || args.has("eventBackground")) { "请选择外观选项" }
+        require(!args.has("eventBackground") || id > 0 && args.get("eventBackground") is Boolean) { "事件彩色背景仅适用于桌面组件" }
+        val theme = if (args.has("theme")) args.getString("theme") else null
+        require(theme == null || id == 0 && theme in setOf("system","light","dark","glass","frost")) { "应用主题无效" }
+        val mode = args.optString("mode", old.mode)
+        require(mode in setOf("frost", "photo", "solid") || mode in setOf("follow","system","glass") && id > 0) { "背景模式无效" }
         val color = args.optString("color", old.color).uppercase()
         require(Regex("#[0-9A-F]{6}").matches(color)) { "请输入六位颜色值" }
         var key = old.photo
@@ -64,14 +82,19 @@ internal object Backdrops {
             catch (e: Exception) { atomic.failWrite(stream); throw e }
         }
         require(mode != "photo" || key.isNotEmpty() && file(c,id,key).isFile) { "请先选择一张照片" }
-        check(prefs(c).edit().putString("back-mode-$id",mode).putString("back-color-$id",color)
-            .putString("back-photo-$id",key).commit()) { "背景保存失败" }
+        val editor = prefs(c).edit().putString("back-mode-$id",mode).putString("back-color-$id",color)
+            .putString("back-photo-$id",key)
+        if (args.has("eventBackground")) editor.putBoolean("event-background-$id", args.getBoolean("eventBackground"))
+        check(editor.commit()) { "背景保存失败" }
+        if (theme != null) check(c.getSharedPreferences("display",Context.MODE_PRIVATE).edit()
+            .putString("theme",theme).commit()) { "主题保存失败" }
         if (old.photo.isNotEmpty() && old.photo != key) file(c,id,old.photo).delete()
     }
 
     @Synchronized fun drop(c: Context, id: Int) {
         val key = read(c,id).photo
-        check(prefs(c).edit().remove("back-mode-$id").remove("back-color-$id").remove("back-photo-$id").commit())
+        check(prefs(c).edit().remove("back-mode-$id").remove("back-color-$id").remove("back-photo-$id")
+            .remove("event-background-$id").commit())
         if (key.isNotEmpty()) file(c,id,key).delete()
     }
 

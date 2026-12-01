@@ -74,9 +74,6 @@ func TestChatCalendarSelection(t *testing.T) {
 		}
 		h.send(actor, "commands", obj{"v": 1, "calendarId": cal, "op": "event.create", "eventId": "shift", "operationId": "seed", "event": obj{"title": "早班", "span": obj{"kind": "date", "start": "2026-11-20", "end": "2026-11-21"}}}, 200)
 	}
-	if _, err := db.Exec("INSERT INTO ai_members VALUES(?)", state["user"].(obj)["id"]); err != nil {
-		t.Fatal(err)
-	}
 	call := func(msg string, status int) obj {
 		return h.send(a, "ai/chat", obj{"calendarIds": []string{first, second}, "operationId": msg, "message": msg, "zone": "UTC"}, status)
 	}

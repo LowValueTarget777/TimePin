@@ -143,9 +143,17 @@ class Assistant(private val ctx: Context, private val db: Store) {
         val device = DeviceCommands(ctx)
         val includeGlobal = db.accountBooks(ctx).filter { it.role!="none" }.all {it.id in ids}
         for (name in device.schemas.keys()) {
-            if (name.startsWith("widgets.") || name.startsWith("sync.") || name.startsWith("drafts.")) continue
+            if (name.startsWith("widgets.") || name.startsWith("sync.") || name.startsWith("drafts.") || name.startsWith("updates.")) continue
             if (!includeGlobal && (name.startsWith("reminders.") || name.startsWith("system."))) continue
-            val schema = device.schemas.getJSONObject(name).copyJson()
+            val schema = expand(device.schemas.getJSONObject(name))
+            if(device.plannerTools.has(name)) {
+                val candidates=books.filter { plannerAllowed(it,name) }.map { it.id }
+                if(candidates.isEmpty()) continue
+                schema.getJSONObject("properties").remove("operationId")
+                val required=schema.array("required").strings().filterNot { it=="operationId" || !multi && it=="calendarId" }
+                schema.put("required",JSONArray(required))
+                schema.getJSONObject("properties").getJSONObject("calendarId").put("enum",JSONArray(candidates))
+            }
             if (name=="calendar.delete") {
                 val managers=books.filter {it.role=="manager"}.map {it.id}
                 if(managers.isEmpty()) continue
@@ -224,6 +232,19 @@ class Assistant(private val ctx: Context, private val db: Store) {
             if (device.schemas.has(op)) {
                 require(tools.objects().any { it.getJSONObject("function").getString("name") == fn.getString("name") })
                 val args = JSONObject(fn.getString("arguments"))
+                if(device.plannerTools.has(op)) {
+                    if (!multi && !args.has("calendarId")) args.put("calendarId",first.id)
+                    val target=books.find { it.id==args.optString("calendarId") && plannerAllowed(it,op) }
+                        ?: error("目标不在当前授权的日历范围")
+                    if (!device.readOnly(op)) args.put("operationId",operationId)
+                    Contract.check(device.schemas.getJSONObject(op),args)
+                    if (!device.readOnly(op)) return Turn("请核对「"+target.name+"」的操作",
+                        obj("device" to op,"args" to args,"origin" to target.origin,"user" to target.user),target=target.id)
+                    val result=device.run(op,args).toString()
+                    messages.put(obj("role" to "tool","tool_call_id" to call.getString("id"),"content" to
+                        if(result.length<=36000) result else "结果较多，请缩小搜索条件"))
+                    return@repeat
+                }
                 require(includeGlobal || (!op.startsWith("reminders.") && !op.startsWith("system.")))
                 if (op=="calendar.delete") {
                     require(args.getString("calendarId") in ids)
@@ -280,6 +301,12 @@ class Assistant(private val ctx: Context, private val db: Store) {
             ?.optString("device")
             ?.takeIf { it.isNotBlank() }
             ?.let { name ->
+                if (t.proposal.has("origin")) {
+                    val target=db.accountBooks(ctx).singleOrNull { it.id==book.id && it.role!="none" }
+                    require(target!=null && target.origin==t.proposal.getString("origin") &&
+                        target.user==t.proposal.getString("user") && target.id==t.proposal.getJSONObject("args").getString("calendarId") &&
+                        plannerAllowed(target,name)) { "账号或日历权限已变化" }
+                }
                 val result = DeviceCommands(ctx).run(name, t.proposal.getJSONObject("args"))
                 return "已执行 " + name + " · " + result
             }
@@ -287,5 +314,14 @@ class Assistant(private val ctx: Context, private val db: Store) {
         val reply = requireOk(Commands(db).run(b, t.proposal!!))
         Widgets.refresh(ctx, setOf(b.id))
         return "已执行 " + t.proposal.getString("op") + " · " + reply.getString("code")
+    }
+}
+
+private fun plannerAllowed(b:Book,op:String):Boolean {
+    if((op.startsWith("thread.") || op in setOf("event.attend","activity.list")) && (b.origin.isEmpty() || b.publication.isNotEmpty())) return false
+    return when(op) {
+        "label.save","label.delete" -> b.role in setOf("editor","manager")
+        "event.copy","event.split","memo.save","memo.delete","memo.schedule" -> b.role !in setOf("none","reader")
+        else -> b.role!="none"
     }
 }

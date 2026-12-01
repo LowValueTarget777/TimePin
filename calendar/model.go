@@ -42,24 +42,39 @@ type Span struct {
 	Zone  string `json:"zone,omitempty"`
 }
 type Repeat struct {
-	Frequency string `json:"frequency"`
-	Interval  int    `json:"interval"`
-	Until     string `json:"until,omitempty"`
+	Frequency   string `json:"frequency"`
+	Interval    int    `json:"interval"`
+	Until       string `json:"until,omitempty"`
+	WeekOrdinal *int   `json:"weekOrdinal,omitempty"`
 }
 type Exception struct {
 	On     string `json:"on"`
 	Cancel bool   `json:"cancel,omitempty"`
 	Move   *Span  `json:"move,omitempty"`
 }
+type CheckItem struct {
+	Text string `json:"text"`
+	Done bool   `json:"done"`
+}
 type Event struct {
-	Title        string      `json:"title"`
-	Span         Span        `json:"span"`
-	Color        string      `json:"color,omitempty"`
-	Participants []string    `json:"participants,omitempty"`
-	Repeat       *Repeat     `json:"repeat,omitempty"`
-	Exceptions   []Exception `json:"exceptions,omitempty"`
+	DetailsVersion  int         `json:"detailsVersion,omitempty"`
+	Location        string      `json:"location,omitempty"`
+	URL             string      `json:"url,omitempty"`
+	Notes           string      `json:"notes,omitempty"`
+	LabelID         string      `json:"labelId,omitempty"`
+	Checklist       []CheckItem `json:"checklist,omitempty"`
+	Countdown       bool        `json:"countdown,omitempty"`
+	Pinned          bool        `json:"pinned,omitempty"`
+	ReminderMinutes *[]int      `json:"reminderMinutes,omitempty"`
+	Title           string      `json:"title"`
+	Span            Span        `json:"span"`
+	Color           string      `json:"color,omitempty"`
+	Participants    []string    `json:"participants,omitempty"`
+	Repeat          *Repeat     `json:"repeat,omitempty"`
+	Exceptions      []Exception `json:"exceptions,omitempty"`
 }
 type Record struct {
+	AddedAt    int64  `json:"addedAt,omitempty"`
 	ID         string `json:"id"`
 	CalendarID string `json:"calendarId"`
 	CreatorID  string `json:"creatorId"`
@@ -74,12 +89,18 @@ type Window struct {
 	Zone          string `json:"zone"`
 }
 type Occurrence struct {
-	EventID string `json:"eventId"`
-	On      string `json:"on"`
-	Title   string `json:"title"`
-	Color   string `json:"color"`
-	Span    Span   `json:"span"`
-	Version int64  `json:"version"`
+	Pinned          bool     `json:"pinned,omitempty"`
+	LabelID         string   `json:"labelId,omitempty"`
+	Countdown       bool     `json:"countdown,omitempty"`
+	ReminderMinutes *[]int   `json:"reminderMinutes,omitempty"`
+	Participants    []string `json:"participants,omitempty"`
+	AddedAt         int64    `json:"addedAt,omitempty"`
+	EventID         string   `json:"eventId"`
+	On              string   `json:"on"`
+	Title           string   `json:"title"`
+	Color           string   `json:"color"`
+	Span            Span     `json:"span"`
+	Version         int64    `json:"version"`
 }
 
 var validID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
@@ -201,6 +222,12 @@ func (e *Event) normalize() error {
 			return fmt.Errorf("invalid recurrence end")
 		}
 	}
+	if r := e.Repeat; r.WeekOrdinal != nil {
+		day, ok := r.slot(b.first, 0)
+		if r.Frequency != "monthly" || !ok || !day.Equal(b.first) {
+			return fmt.Errorf("monthly weekday rule must match the event start")
+		}
+	}
 	slices.SortFunc(e.Exceptions, func(a, b Exception) int { return strings.Compare(a.On, b.On) })
 	for i, x := range e.Exceptions {
 		d, err := date(x.On)
@@ -227,4 +254,22 @@ func (e *Event) normalize() error {
 		}
 	}
 	return nil
+}
+
+// Clients written against the original event shape send complete core records.
+// Keep extensions across such writes until an editor knowingly replaces them.
+func (e *Event) preserveLegacyDetails(old Event) {
+	// A client can preserve unknown top-level fields yet rebuild its repeat
+	// object from the original three fields. Only an explicit zero clears the
+	// monthly weekday choice; removing the repeat or changing frequency still works.
+	if e.Repeat != nil && e.Repeat.Frequency == "monthly" && e.Repeat.WeekOrdinal == nil &&
+		old.Repeat != nil && old.Repeat.Frequency == "monthly" {
+		e.Repeat.WeekOrdinal = old.Repeat.WeekOrdinal
+	}
+
+	if e.DetailsVersion != 0 || e.Location != "" || e.URL != "" || e.Notes != "" || e.LabelID != "" || len(e.Checklist) > 0 || e.Countdown || e.Pinned || e.ReminderMinutes != nil {
+		return
+	}
+	e.DetailsVersion, e.Location, e.URL, e.Notes, e.LabelID = old.DetailsVersion, old.Location, old.URL, old.Notes, old.LabelID
+	e.Checklist, e.Countdown, e.Pinned, e.ReminderMinutes = old.Checklist, old.Countdown, old.Pinned, old.ReminderMinutes
 }

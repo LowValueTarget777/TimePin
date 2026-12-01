@@ -145,7 +145,7 @@ cat query.json | ./timepinctl -f - event.query
 | 查询成员资料与版本 | `profile.detail` | 本人的成员会话，读取 `revision` 后可用 `profile.update` |
 | 建本地副本 | `sync.pull` | `calendarId`；后续附 `cursor`，一页数据与游标一同持久化 |
 | 查运维目录 | `instance.overview`、`instance.directory` | 后台会话，后者传 `{"section":"calendarOwners","offset":0}` |
-| 分发 APK | `admin.releasePublish`、`android.latest`、`android.download` | 后台上传 `{"file":"TimePin.apk","notes":"版本说明"}`；成员查询传 `package`，下载传 `package,code,file`，目标为新文件 |
+| 分发 APK | `admin.releasePublish`、`android.latest`、`android.download` | 后台上传 `{"file":"TimePin.apk"}` 可沿用包内说明，也可传入 `notes` 多行字符串。成员查询传 `package`，在 `release.notes` 读取实际发布的说明。下载传 `package,code,file`，目标为新文件 |
 | 给模型提供工具 | `mcp`、`mcp-admin` | 标准输入输出上的 JSON-RPC。日历机器人启动 `mcp`。[AstrBot 设置](./astrbot.md) |
 
 ## 6. 脚本如何判定成功

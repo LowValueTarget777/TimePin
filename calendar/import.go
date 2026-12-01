@@ -44,14 +44,12 @@ func (b *Book) applyBatch(p Principal, c command, write bool) (reply, map[string
 	out := reply{Code: "ok", Rows: make([]rowResult, 0, len(c.Batch.Rows))}
 	if write {
 		out.BatchID = batchID
+		c.AddedAt = additionTime(c.AddedAt, len(c.Batch.Rows))
 	}
 	creators := make(map[string]bool)
 	changed := make([]Record, 0)
 	seen := make(map[string]bool)
 	for i, row := range c.Batch.Rows {
-		if err := row.Event.normalize(); err != nil {
-			return fail("invalid", fmt.Sprintf("row %d: %v", i, err)), nil
-		}
 		id := importID(b.info.ID, p.ID, c, i, row.ExternalID)
 		if row.ExternalID != "" {
 			if seen[row.ExternalID] {
@@ -63,6 +61,12 @@ func (b *Book) applyBatch(p Principal, c command, write bool) (reply, map[string
 			return fail("invalid", "acceptCurrent requires an externalId and a positive baseVersion"), nil
 		}
 		old, exists := b.events[id]
+		if exists {
+			row.Event.preserveLegacyDetails(old.Event)
+		}
+		if err := row.Event.normalize(); err != nil {
+			return fail("invalid", fmt.Sprintf("row %d: %v", i, err)), nil
+		}
 		result := rowResult{Index: i, EventID: id, BaseVersion: old.Version, Version: old.Version}
 		switch {
 		case exists && !p.canEdit(old.CreatorID):
@@ -84,7 +88,7 @@ func (b *Book) applyBatch(p Principal, c command, write bool) (reply, map[string
 			if exists {
 				result.Outcome = "updated"
 			} else {
-				old = Record{ID: id, CalendarID: b.info.ID, CreatorID: p.ID}
+				old = Record{AddedAt: c.AddedAt + int64(i), ID: id, CalendarID: b.info.ID, CreatorID: p.ID}
 				result.Outcome = "created"
 			}
 			old.Version++

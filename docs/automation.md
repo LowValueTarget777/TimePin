@@ -80,7 +80,7 @@ timepinctl -f confirm-undo.json import.undo
 
 1. 部署者用主机命令初始化独立后台账号，步骤见[部署说明](../README.md)。
 2. 在 `/admin` 设置模型地址、模型名和密钥，也可用上表环境变量配置初始连接。
-3. 在「账号与模型授权」给需要使用共用模型的日历账号授权。成员刷新后可打开「日历助手」。
+3. 开启实例模型后，新注册或由后台新建的成员可直接使用。管理员在「账号与模型授权」可以随时撤销或恢复指定成员的权限。升级沿用已有成员的授权记录。
 4. 在对话中勾选一本或多本日历，默认全选。例如“帮我查询明天的班次”。服务器向模型发送该日历名称、角色、当地日期时区、用户消息和必要的查询结果。本轮最多进行四次模型请求，实例同时最多处理两段对话。切换日历或模型会重新开始对话。点击抽屉外的空白处可收起助手；在当前页面、账号和授权范围内重新打开可继续查看回复和草稿。
 5. 明确的单项事件命令可直接执行。批量导入或撤销会显示实际预览和拟提交内容，只有本人确认后才写入。确认会重新检查会话、模型授权、日历权限、基准版本；同一编号重试取得已有回执。模型不可调用主机命令或任意 URL。
 
@@ -112,12 +112,41 @@ Web 的实例和个人模型会逐段显示回复。点击「停止生成」可�
 
 Web 和已登录的安卓助手提供「创建日历」入口。点选后进入账号管理，输入要创建的日历名称并确认助手的提案。即使账号尚无日历也可以创建第一本。
 
-安卓设备命令支持 `background.detail` 和 `background.update`。省略 `widgetId` 表示雾光主题本身，组件编号可以从 `widgets.detail` 读取。例如 `{"widgetId":12,"mode":"solid","color":"#294658"}` 只改变编号 12 的底色。`follow` 跟随应用的雾光背景，`frost` 使用内置纹理，`photo` 恢复该位置上次选过的图片。模式和照片均按设备与组件编号记忆。通过系统选图器或已授权的本机命令 `background.photo` 导入图片，参数为 `image`（Base64、最多 524288 字符、长边至多 1280 像素）和可选的 `widgetId`。照片留在设备，模型只提出切换背景的指令。纯色接受六位 RGB，取消编辑保留原选择。
+安卓设备命令支持 `background.detail` 和 `background.update`。省略 `widgetId` 表示雾光主题本身，组件编号可以从 `widgets.detail` 读取。例如 `{"widgetId":12,"mode":"solid","color":"#294658"}` 只改变编号 12 的底色。组件的 `follow` 跟随应用主题，`system` 跟随系统亮暗，`glass` 使用可透出桌面壁纸的透明玻璃。省略组件编号时，传入 `{"theme":"glass"}` 可切换应用主题；主题可取 `frost/glass/system/light/dark`。背景选项中，`frost` 使用内置纹理，`photo` 恢复该位置上次选过的图片。模式和照片均按设备与组件编号记忆。通过系统选图器或已授权的本机命令 `background.photo` 导入图片，参数为 `image`（Base64、最多 524288 字符、长边至多 1280 像素）和可选的 `widgetId`。照片留在设备，模型只提出切换背景的指令。纯色接受六位 RGB，取消编辑保留原选择。
 
 ## 版本管理
 
 `timepinctl admin.releasePublish` 接受 JSON 参数 `{"file":"TimePin.apk","notes":"更新说明"}`，使用独立后台会话。用 `admin.releaseList` 查看版本，`admin.releaseWithdraw` 接收 `{"package":"org.timepin.app","code":13}`。成员执行 `android.latest`，参数为包名 `package`。用 `android.download` 提供 `package`、`code` 和新文件路径 `file`，返回实际写入字节数和 SHA-256。上传和下载均流式处理。文件路径取 CLI 运行主机上的路径。
 
+安卓的设备命令 `updates.skip` 和 `updates.detail` 均接收 `{"versionCode":33}`，返回构建号与布尔值 `skipped`。前者跳过该构建的自动提示，后者只读。它们需要手机已有登录身份，作用于当前设备、实例、账号和包名。参数使用 `android.latest` 返回的整数构建号。安卓个人模型的「设备」对话可提议跳过构建，经用户确认后执行。
+
 ## 后台成员与日历归属
 
 后台 CLI 和管理 MCP 通过 `instance.accountCreate` 创建成员，使用 `instance.accountRename` 修改登录名、`instance.accountPassword` 重设密码。密码从 JSON 标准输入提交，返回值与后台记录仅含操作结果和成员元数据。使用 `instance.directory` 的 `calendarOwners` 查看归属者和日历数，再以 `calendars`、`subjectKind` 和 `target` 分页读取该归属者的日历。
+
+查询同一天的多条日程时，HTTP、CLI 和 MCP 均按首次添加顺序返回。自动化程序可读取发生实例的 `addedAt` 跨日历合并，批量导入新增日程按 JSON 行序排列。
+
+在手机上调用 `background.update` 并传入 `{"widgetId":12,"eventBackground":false}` 即可关闭该组件的事件彩色背景。设为 `true` 开启。可通过 `background.detail` 或 `widgets.detail` 回读；新建和旧版升级的组件均默认开启。确认设备助手的提案也可执行相同操作。
+
+## 共享协作与班次复用
+
+下面的命令从标准输入读取 JSON。在 PowerShell 中把示例中的日历编号替换为 `timepinctl state` 返回的真实值。首次写入前读取记录版本。重试同一次操作时保留同一 `operationId`，开始新操作时生成新值。
+
+```powershell
+'{"calendarId":"CAL","text":"晚班"}' | timepinctl event.search
+'{"calendarId":"CAL","eventId":"SHIFT","baseVersion":2,"dates":["2026-12-05","2026-12-12"],"operationId":"copy-dec-5-12"}' | timepinctl event.copy
+'{"calendarId":"CAL","eventId":"SHIFT","baseVersion":2,"joined":true,"operationId":"join-shift"}' | timepinctl event.attend
+'{"calendarId":"CAL"}' | timepinctl activity.list
+'{"calendarId":"CAL","title":"确认下月班次","notes":"周五前确认","baseVersion":0,"operationId":"draft-dec"}' | timepinctl memo.save
+'{"calendarId":"CAL","id":"MEMO","baseVersion":1,"span":{"kind":"date","start":"2026-12-04","end":"2026-12-05"},"operationId":"schedule-dec"}' | timepinctl memo.schedule
+```
+
+机器人上传附件时读取文件原始字节，校验大小、编码为 Base64，调用 `thread.post` 传入 `name,mime,data` 和事件编号。读取讨论先调用 `thread.list`，用户选定附件后再以记录的 `id` 调用 `attachment.get`。MCP 的同名工具使用下划线，如 `attachment_get`。所有操作、参数上限与授权要求可在 `timepinctl tools` 和[成员服务契约](../contract/v1/web.md)中查阅。实例助手与 Web 个人模型可检索记录、查看讨论或提议复制、参加和管理备忘。写入提案由当前用户确认。
+
+### 图片识别与日程草稿
+
+使用成员会话，先准备一张 JPEG 或 PNG 图片。将下列 JSON 保存为 `scan.json`，其中 `image` 填写图片的完整 Base64 数据地址，`calendarId` 填写可写日历编号。原图最大 3 MiB。运行 `timepinctl -f scan.json ai.scan`，返回至多 100 个带标题和起止时间的候选。逐条核对后沿用 `import.preview` 和 `import.commit`。该操作需要已开通的实例模型支持图片输入。
+
+```json
+{"calendarId":"work","date":"2026-12-01","timeZone":"Asia/Shanghai","image":"data:image/jpeg;base64,..."}
+```

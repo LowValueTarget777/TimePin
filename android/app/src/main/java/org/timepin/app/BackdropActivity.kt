@@ -28,10 +28,18 @@ class BackdropActivity : Activity() {
     private var photo: Bitmap? = null
     private var busy = false
     private lateinit var preview: ImageView
+    private lateinit var sampleDate: TextView
+    private var sampleEvent: TextView? = null
+    private var eventBackground = true
+    private var viewMode = ""
+    private var viewDate: java.time.LocalDate? = null
+    private val monthWidget by lazy { Widgets.installed(this)[widget] == "month" }
     private lateinit var content: LinearLayout
     private lateinit var applyButton: Button
-    private val ink get() = if (calendarDark()) 0xfff1f4ef.toInt() else 0xff233d51.toInt()
-    private val base get() = when { calendarDark() -> 0xff131b1a.toInt(); calendarMode() == "frost" -> 0xffeaf0f7.toInt(); else -> 0xfff4f4ee.toInt() }
+    private val glassMode by lazy { calendarMode() in setOf("frost","glass") }
+    private val palette by lazy { glassPalette() }
+    private val ink get() = if (glassMode) palette.ink else if (calendarDark()) 0xfff1f4ef.toInt() else 0xff233d51.toInt()
+    private val base get() = when { glassMode -> palette.base; calendarDark() -> 0xff131b1a.toInt(); else -> 0xfff4f4ee.toInt() }
     private fun dp(n: Int) = (n * resources.displayMetrics.density + .5f).toInt()
     private fun shape(color: Int, radius: Int, border: Int = Color.TRANSPARENT) = GradientDrawable().apply {
         setColor(color); cornerRadius = dp(radius).toFloat(); setStroke(dp(1),border)
@@ -48,6 +56,11 @@ class BackdropActivity : Activity() {
         if (!calendarDark()) window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         draft = Backdrops.read(this,widget).let { it.copy(mode = state?.getString("mode") ?: it.mode,
             color = state?.getString("color") ?: it.color) }
+        if (widget != 0) {
+            eventBackground = state?.getBoolean("eventBackground") ?: Backdrops.eventBackground(this, widget)
+            viewMode = state?.getString("viewMode") ?: Widgets.viewMode(this,widget,monthWidget)
+            viewDate = state?.getString("viewDate")?.let(java.time.LocalDate::parse)
+        }
         file = File(cacheDir, state?.getString("draft") ?: "frost-${UUID.randomUUID()}.jpg")
         if (file.isFile) photo = BitmapFactory.decodeFile(file.path)
         draw()
@@ -55,6 +68,9 @@ class BackdropActivity : Activity() {
     override fun onSaveInstanceState(out: Bundle) {
         super.onSaveInstanceState(out)
         out.putString("mode",draft.mode); out.putString("color",draft.color); out.putString("draft",file.name)
+        out.putBoolean("eventBackground", eventBackground)
+        out.putString("viewMode",viewMode)
+        out.putString("viewDate",viewDate?.toString())
     }
     override fun onDestroy() {
         if (isFinishing && ::file.isInitialized) file.delete()
@@ -75,7 +91,7 @@ class BackdropActivity : Activity() {
         }
         val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         top.addView(calendarBack("返回") { finish() },dp(48),dp(48))
-        val heading = if (widget == 0) "雾光背景" else if (Widgets.installed(this)[widget] == "month") "月历组件背景" else "近期日程背景"
+        val heading = if (widget == 0) "雾光背景" else if (Widgets.installed(this)[widget] == "month") "月历组件外观" else "近期日程组件外观"
         top.addView(label(heading,20).apply { setTypeface(typeface,Typeface.BOLD); setPadding(dp(12),0,0,0) })
         body.addView(top)
         content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -90,16 +106,56 @@ class BackdropActivity : Activity() {
             clipToOutline = true
             addView(preview, FrameLayout.LayoutParams(-1,-1))
             val date = java.time.LocalDate.now()
-            addView(label("${date.monthValue}月${date.dayOfMonth}日",18).apply {
+            sampleDate = label("${date.monthValue}月${date.dayOfMonth}日",18).apply {
                 background = windowSurface(14)
                 setTypeface(typeface,Typeface.BOLD)
                 setPadding(dp(14),dp(8),dp(14),dp(8))
-            }, FrameLayout.LayoutParams(-2,-2,Gravity.START or Gravity.CENTER_VERTICAL).apply { marginStart = dp(16) })
+            }
+            val labels = LinearLayout(this@BackdropActivity).apply { gravity = Gravity.CENTER_VERTICAL }
+            labels.addView(sampleDate)
+            if (widget != 0) {
+                sampleEvent = label("早班", 15).apply {
+                    gravity = Gravity.CENTER
+                    contentDescription = "事件颜色预览"
+                }
+                labels.addView(sampleEvent, LinearLayout.LayoutParams(dp(76),-2).apply { marginStart = dp(12) })
+            }
+            addView(labels, FrameLayout.LayoutParams(-2,-2,Gravity.START or Gravity.CENTER_VERTICAL).apply { marginStart = dp(16) })
         }
         content.addView(sample,LinearLayout.LayoutParams(-1,dp(96)).apply { setMargins(0,dp(10),0,dp(12)) })
-        val choices = listOf("follow" to "跟随应用背景","frost" to "雾光","photo" to "自选图片","solid" to "纯色")
+        if (widget != 0) {
+            val values = if (monthWidget) listOf("month","week") else listOf("agenda","day")
+            val titles = if (monthWidget) arrayOf("整月","一周") else arrayOf("近七天","指定日期")
+            val selected = values.indexOf(viewMode)
+            content.addView(calendarButton("显示范围 · " + titles[selected]) {
+                calendarDialog().setTitle("组件显示范围").setSingleChoiceItems(titles, selected) { dialog, index ->
+                    viewMode = values[index]; dialog.dismiss(); draw()
+                }.setNegativeButton("取消",null).show()
+            })
+            if (viewMode == values.last()) {
+                val anchor = viewDate ?: Widgets.anchorDay(this,widget,java.time.LocalDate.now())
+                content.addView(calendarButton("选择日期 · $anchor") {
+                    calendarDateDialog(this,{ _,year,month,day ->
+                        viewDate=java.time.LocalDate.of(year,month+1,day); draw()
+                    },anchor.year,anchor.monthValue-1,anchor.dayOfMonth).show()
+                })
+                content.addView(calendarButton("回到今天并自动换日") { viewDate=java.time.LocalDate.now(); draw() })
+            }
+        }
+        if (widget != 0) content.addView(Switch(this).apply {
+            text = "事件彩色背景"
+            setTextColor(ink)
+            setPadding(dp(16), 0, dp(16), 0)
+            background = windowSurface(16)
+            isChecked = eventBackground
+            setOnCheckedChangeListener { _, checked ->
+                eventBackground = checked
+                updatePreview()
+            }
+        }, LinearLayout.LayoutParams(-1, dp(50)).apply { bottomMargin = dp(8) })
+        val choices = listOf("follow" to "跟随应用主题","system" to "跟随系统亮暗","glass" to "透明玻璃","frost" to "雾光","photo" to "自选图片","solid" to "纯色")
         val group = RadioGroup(this).apply { background = windowSurface(16); setPadding(dp(10),dp(4),dp(10),dp(4)) }
-        for ((value,title) in choices.filter { it.first != "follow" || widget != 0 }) {
+        for ((value,title) in choices.filter { it.first !in setOf("follow","system","glass") || widget != 0 }) {
             group.addView(RadioButton(this).apply {
                 text = title; setTextColor(ink); isChecked = value == draft.mode
                 setOnClickListener { if (value != draft.mode) { draft = draft.copy(mode=value); draw() } }
@@ -172,14 +228,14 @@ class BackdropActivity : Activity() {
                 override fun onTextChanged(s: CharSequence?,start:Int,before:Int,count:Int) {}
             })
         }
-        applyButton = calendarButton("保存背景",primary = true) { save() }
+        applyButton = calendarButton(if (widget == 0) "保存背景" else "保存外观",primary = true) { save() }
         body.addView(applyButton,LinearLayout.LayoutParams(-1,dp(48)).apply { topMargin = dp(8) })
         setContentView(body)
         updatePreview()
     }
     private fun updatePreview() {
         val follows = draft.mode == "follow"
-        val spec = if (follows) Backdrops.read(this) else draft
+        val spec = if (follows) Backdrops.followed(this) else draft
         val valid = when (spec.mode) {
             "solid" -> Regex("#[0-9a-fA-F]{6}").matches(spec.color)
             "photo" -> spec.photo.isNotEmpty() || !follows && photo != null
@@ -187,7 +243,21 @@ class BackdropActivity : Activity() {
         }
         applyButton.isEnabled = valid && !busy
         applyButton.alpha = if (applyButton.isEnabled) 1f else .48f
+        if (valid) {
+            val colors = glassPalette(spec, if (spec.mode == "glass") "glass" else "frost")
+            val system = spec.mode == "system"
+            val surface = if (system) getColor(R.color.widget_paper) else colors.panel
+            sampleDate.background = shape(alpha(surface,205),14,colors.rim)
+            sampleDate.setTextColor(if (system) getColor(R.color.widget_ink) else colors.ink)
+            sampleEvent?.apply {
+                val swatch = 0xff278b77.toInt()
+                background = if (eventBackground) shape(swatch, 3) else null
+                setTextColor(if (eventBackground) onColor(swatch) else readableAccent(swatch, surface, if (system) getColor(R.color.widget_ink) else colors.ink))
+            }
+        }
         if (valid && spec.mode == "solid") preview.setImageDrawable(ColorDrawable(Color.parseColor(spec.color)))
+        else if (spec.mode == "system") preview.setImageResource(R.drawable.widget_surface)
+        else if (spec.mode == "glass") preview.setImageResource(R.drawable.widget_clear)
         else if (valid) preview.setImageBitmap(Backdrops.art(this,spec,320,126,widget != 0,
             if (follows) 0 else widget, if (spec.mode == "photo" && !follows) photo else null))
         else preview.setImageDrawable(null)
@@ -219,17 +289,22 @@ class BackdropActivity : Activity() {
         if (busy) return
         busy = true; updatePreview()
         val chosen = draft
+        val chosenEventBackground = eventBackground
         val import = chosen.mode == "photo" && photo != null
         Store.io.execute {
             val done = runCatching {
                 val args = JSONObject()
-                if (widget != 0) args.put("widgetId",widget)
+                if (widget != 0) args.put("widgetId",widget).put("eventBackground", chosenEventBackground)
                 if (import) args.put("image",Base64.encodeToString(file.readBytes(),Base64.NO_WRAP))
                 else {
                     args.put("mode",chosen.mode)
                     if (chosen.mode == "solid") args.put("color",chosen.color)
                 }
                 DeviceCommands(this).run(if (import) "background.photo" else "background.update",args)
+                if (widget!=0) {
+                    Widgets.setViewMode(this,widget,monthWidget,viewMode,viewDate.takeIf { viewMode in setOf("week","day") })
+                    Widgets.render(this,widget,monthWidget)
+                }
             }
             runOnUiThread {
                 if (isDestroyed || isFinishing) return@runOnUiThread

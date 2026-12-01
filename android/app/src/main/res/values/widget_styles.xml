@@ -1,4 +1,5 @@
 <resources>
+    <dimen name="widget_day_inset">1dp</dimen>
     <style name="WidgetControl">
         <item name="android:layout_width">28dp</item>
         <item name="android:layout_height">31dp</item>
@@ -10,13 +11,47 @@
         <item name="android:layout_width">0dp</item>
         <item name="android:layout_weight">1</item>
         <item name="android:layout_height">match_parent</item>
-        <item name="android:gravity">center</item>
+        <item name="android:gravity">top|center_horizontal</item>
         <item name="android:fontFamily">sans-serif-medium</item>
         <item name="android:includeFontPadding">false</item>
         <item name="android:textColor">@color/widget_ink</item>
         <item name="android:textSize">12sp</item>
         <item name="android:maxLines">4</item>
         <item name="android:ellipsize">end</item>
+    </style>
+    <style name="WidgetDayColumn">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:orientation">vertical</item>
+        <item name="android:paddingHorizontal">@dimen/widget_day_inset</item>
+    </style>
+    <style name="WidgetDateHeader">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:gravity">top|center_horizontal</item>
+        <item name="android:orientation">horizontal</item>
+    </style>
+    <style name="WidgetDayNumber" parent="WidgetDay">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_gravity">top|center_horizontal</item>
+        <item name="android:minWidth">24dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">0</item>
+        <item name="android:maxLines">2</item>
+    </style>
+    <style name="WidgetEventRow">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:background">@drawable/widget_event_outline</item>
+    </style>
+    <style name="WidgetEventFill">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:src">@drawable/widget_bar</item>
+        <item name="android:scaleType">fitXY</item>
+        <item name="android:importantForAccessibility">no</item>
+        <item name="android:visibility">gone</item>
     </style>
     <style name="WidgetMiniControl" parent="WidgetControl">
         <item name="android:layout_width">24dp</item>
