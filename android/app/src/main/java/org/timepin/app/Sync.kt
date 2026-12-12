@@ -42,6 +42,7 @@ class Sync(private val ctx: Context, private val db: Store, private val a: Accou
             "name" to b.name, "color" to b.color, "records" to records).toString()
         require(payload.toByteArray().size < 16 * 1024 * 1024) { "发布快照超过实例 16 MiB 请求限制" }
         if (id.startsWith("system-")) SystemCalendars.markSource(db, id)
+        sql.clearHistory(id) // 连接后共享历史以服务器为准。
         sql.save(b.copy(origin = a.origin, user = a.user, publication = payload))
     }
 
@@ -128,8 +129,7 @@ class Sync(private val ctx: Context, private val db: Store, private val a: Accou
     private fun push(id: String): Boolean {
         var dirty = false
         while (true) {
-            val op = sql.head(id) ?: return dirty
-            if (op.state != "pending") return dirty
+            val op = sql.nextUpload(id) ?: return dirty
             val reply =
                 try {
                     val book = requireNotNull(sql.book(id))
@@ -171,7 +171,8 @@ class Sync(private val ctx: Context, private val db: Store, private val a: Accou
                         )
                     )
                 }
-                return true
+                dirty = true
+                continue
             }
             db.atomic {
                 sql.detach(op.seq)
@@ -185,7 +186,9 @@ class Sync(private val ctx: Context, private val db: Store, private val a: Accou
         }
     }
 
-    fun syncBook(id: String): Boolean {
+    fun syncBook(id: String): Boolean = syncBook(id, false)
+
+    private fun syncBook(id: String, background: Boolean): Boolean {
         synchronized(syncLock) {
             val b = sql.book(id) ?: return false
             require(owned(b)) { "账号或实例与副本不符" }
@@ -210,8 +213,10 @@ class Sync(private val ctx: Context, private val db: Store, private val a: Accou
                 val sent = sql.book(id)?.role != "none" && push(id)
                 val pulled = sent && sql.book(id)?.role != "none" && pull(id)
                 if (changed || sent || pulled) Widgets.refresh(ctx, setOf(id))
+                SyncHealth.record(ctx, a, id, background = background)
                 return changed || sent || pulled
             } catch (e: Exception) {
+                SyncHealth.record(ctx, a, id, e)
                 Widgets.refresh(ctx, setOf(id))
                 // Earlier pages or command receipts may already have committed.
                 notifyViews()
@@ -220,40 +225,120 @@ class Sync(private val ctx: Context, private val db: Store, private val a: Accou
         }
     }
 
-    fun resolve(id: String, revision: String, choice: String, operationId: String) {
+    // A later draft may use the conflicted record's optimistic version as its base.
+    // Keep the command for inspection, but never let that version coincidentally
+    // match a remote change and overwrite it. A batch can extend the dependency chain.
+    private fun holdFollowers(target: Pending): Set<String> {
+        val affected = mutableSetOf<String>()
+        for ((seq, group) in sql.relatedRefs(target.cal, target.seq).groupBy { it.seq }) {
+            if (seq != target.seq && group.none { it.id in affected }) continue
+            if (seq != target.seq) sql.holdDependent(seq)
+            group.mapTo(affected) { it.id }
+        }
+        return affected
+    }
+
+    private fun latest(book: Book, eventId: String): JSONObject? {
+        val reply = a.api("commands", obj("v" to 1, "op" to "event.get",
+            "calendarId" to book.serverId, "eventId" to eventId))
+        return if (reply.getString("code") == "not_found") null else requireOk(reply).getJSONObject("record")
+    }
+
+    fun resolve(id: String, revision: String, choice: String, operationId: String, seq: Long? = null) {
         synchronized(syncLock) {
             require(Account.read(ctx) == a) { "账号已切换，请重新打开" }
             val actor = "resolve:" + hash(a.origin, a.user)
-            val fingerprint = hash(revision, choice)
-            db.atomic {
+            val fingerprint = if (seq == null) hash(revision, choice) else hash(revision, choice, seq.toString())
+            fun authorized(): Book {
                 val b = sql.book(id) ?: error("日历不存在")
                 require(owned(b) && b.role != "none" && b.publication.isEmpty()) { "日历归属或权限已变化" }
-                sql.receipt(id, actor, operationId)?.let {
-                    require(it.fingerprint == fingerprint) { "操作编号已用于另一项冲突" }
-                    return@atomic
+                return b
+            }
+            fun target(): Pending {
+                val drafts = if (seq == null) sql.queue(id) else listOfNotNull(sql.queued(id, seq))
+                val item = drafts.firstOrNull() ?: error("冲突已经处理")
+                require(item.state != "pending" && queueRevision(drafts) == revision) { "待处理内容已变化，请重新核对" }
+                require(seq != null || choice == "remote" || drafts.size == 1) { "请选择一项修改" }
+                return item
+            }
+            authorized()
+            sql.receipt(id, actor, operationId)?.let {
+                require(it.fingerprint == fingerprint) { "操作编号已用于另一项冲突" }
+                syncBook(id)
+                return
+            }
+            val selected = target()
+            val edit = JSONObject(selected.command)
+            val single = edit.optString("op") in setOf("event.create", "event.replace", "event.delete")
+            // Check current membership before throwing away any local input. A revoke
+            // clears the replica and holds its drafts, so recheck the revision below.
+            val remote = try {
+                if (pull(id)) Widgets.refresh(ctx, setOf(id))
+                val book = authorized()
+                if (single && (seq != null || choice == "local")) latest(book, edit.getString("eventId")) else null
+            } catch (e: Exception) {
+                if (e is HttpFailure && e.status == 403) {
+                    forget(id, "revoked")
+                    Widgets.refresh(ctx, setOf(id))
                 }
-                val drafts = sql.queue(id)
-                val head = drafts.firstOrNull() ?: error("冲突已经处理")
-                require(head.state != "pending" && queueRevision(drafts) == revision) { "待处理内容已变化，请重新核对" }
-                if (choice == "remote") {
-                    for (p in drafts) { sql.detach(p.seq); sql.dequeue(p.seq) }
+                SyncHealth.record(ctx, a, id, e)
+                throw e
+            }
+            if (choice == "local" && selected.state == "conflict" && edit.optString("op") == "event.replace") {
+                val current = JSONObject(selected.detail).optJSONObject("current")
+                if (remote == null || remote.optBoolean("deleted") || remote.optLong("version") != current?.optLong("version")) {
+                    db.atomic {
+                        authorized()
+                        val item = target()
+                        sql.update(item.copy(detail = result("conflict", "current" to remote).toString()))
+                    }
+                    error("远端已再次修改，请重新核对")
+                }
+            }
+            db.atomic {
+                require(Account.read(ctx) == a) { "账号已切换，请重新打开" }
+                val b = authorized()
+                val head = target()
+                if (choice == "remote" && seq == null) {
+                    // Legacy whole-calendar confirmation retains its original semantics.
+                    for (p in sql.queue(id)) { sql.detach(p.seq); sql.dequeue(p.seq) }
                     sql.clearEvents(id)
                     sql.clearReplicaReceipts(id,actor)
                     sql.clearBatches(id)
                     sql.save(b.copy(cursor = ""))
                 } else {
-                    require(choice == "local" && drafts.size == 1)
-                    val edit = JSONObject(head.command)
-                    val current = JSONObject(head.detail).getJSONObject("current")
-                    require(edit.getString("op") == "event.replace" && !current.getBoolean("deleted")) { "这项冲突无法直接重试本机改班" }
-                    sql.detach(head.seq); sql.dequeue(head.seq)
-                    db.saveRecord(id, current)
-                    edit.put("operationId", uid()).put("baseVersion", current.getLong("version"))
-                    requireOk(Commands(db).run(b, edit))
+                    val active = head.state !in setOf("needs_review", "revoked", "signed_out")
+                    val affected = if (active) holdFollowers(head) else emptySet()
+                    val eventId = edit.optString("eventId")
+                    val source = sql.entry(id, eventId)?.source ?: 0L
+                    if (choice == "remote") {
+                        sql.detach(head.seq)
+                        sql.dequeue(head.seq)
+                    } else {
+                        require(choice == "local" && edit.getString("op") == "event.replace" &&
+                            active && remote != null && !remote.getBoolean("deleted")) { "这项冲突无法直接重试本机改班" }
+                        val current = JSONObject(head.detail).getJSONObject("current")
+                        require(remote.getLong("version") == current.getLong("version")) { "远端已再次修改，请重新核对" }
+                        db.saveRecord(id, remote, source)
+                        edit.put("operationId", uid()).put("baseVersion", remote.getLong("version"))
+                        requireOk(Commands(db).run(b, edit, b.user, b.role, false))
+                        sql.update(head.copy(command = edit.toString(), state = "pending", detail = ""))
+                    }
+                    // Only refresh discarded overlays. Multi-event operations also need
+                    // the import source versions, which are carried by sync/pull.
+                    var rebuild = false
+                    for (eid in affected) if (!sql.hasLocalOverlay(id, eid)) {
+                        if (single && eid == eventId && remote != null) db.saveRecord(id, remote, source)
+                        else {
+                            sql.erase(id, eid)
+                            if (!single || eid != eventId) rebuild = true
+                        }
+                    }
+                    if (rebuild) sql.save(b.copy(cursor = ""))
                 }
                 sql.save(Receipt(id,actor,operationId,fingerprint,"[]","{}"))
             }
-            syncBook(id)
+            if (!syncBook(id)) Widgets.refresh(ctx, setOf(id))
         }
     }
 
@@ -298,7 +383,7 @@ class Sync(private val ctx: Context, private val db: Store, private val a: Accou
                 val id = meta.getString("id")
                 val prior = (mine[id] ?: recoverable[id])?.let { sql.book(it.id) }
                 val book = if (prior == null) {
-                    val localId = if (sql.book(id) == null) id else "replica-" + uid()
+                    val localId = if (sql.book(id) == null && sql.archived(id) == null) id else "replica-" + uid()
                     Book(localId, meta.getString("name"), meta.getString("color"),
                         visible = meta.getBoolean("visible"), origin = a.origin, user = a.user,
                         role = meta.getString("role"), remoteId = if (localId == id) "" else id)
@@ -315,6 +400,17 @@ class Sync(private val ctx: Context, private val db: Store, private val a: Accou
 
     fun all(force: Boolean = true): Boolean = synchronized(syncLock) {
         if (Account.read(ctx) != a) return false
+        try {
+            val changed = syncAll(force)
+            SyncHealth.record(ctx, a, background = !force)
+            changed
+        } catch (e: Exception) {
+            SyncHealth.record(ctx, a, error = e)
+            throw e
+        }
+    }
+
+    private fun syncAll(force: Boolean): Boolean {
         schedule(ctx)
         val revision = try {
             a.api("changes").getString("revision")
@@ -333,7 +429,7 @@ class Sync(private val ctx: Context, private val db: Store, private val a: Accou
             try {
                 if (b.origin.isEmpty()) db.atomic { stagePublication(b.id) }
                 if (b.origin.isEmpty() || refresh || b.id in hidden || b.id in pending || b.cursor.isEmpty() || b.publication.isNotEmpty()) {
-                    if (syncBook(b.id)) changed = true
+                    if (syncBook(b.id, !force)) changed = true
                     if (b.origin.isEmpty()) changed = true
                 }
             } catch (e: HttpFailure) {
@@ -351,7 +447,7 @@ class Sync(private val ctx: Context, private val db: Store, private val a: Accou
         observedRevision = revision
         observedAccount = a
         webHidden = hidden
-        changed
+        return changed
     }
 
     companion object {

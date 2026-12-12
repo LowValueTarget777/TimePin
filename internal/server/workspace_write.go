@@ -19,6 +19,10 @@ var workspaceConflict = problem{409, "内容已经改变，请刷新后再试"}
 
 func workspaceWrite(ctx context.Context, tx *sql.Tx, c calendarView, u viewer, w workspaceCommand) (any, error) {
 	switch w.Op {
+	case "shift.save", "shift.delete":
+		return writeTemplate(tx, u.ID, w)
+	case "event.restore":
+		return restoreVersion(tx, u.ID, w)
 	case "notification.save":
 		_, err := tx.Exec(`INSERT INTO notification_preferences VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET participants_only=excluded.participants_only,digest_time=excluded.digest_time`, u.ID, w.ParticipantsOnly, w.DigestTime)
 		return notificationSettings{w.ParticipantsOnly, w.DigestTime}, err

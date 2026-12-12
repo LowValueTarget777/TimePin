@@ -16,6 +16,7 @@ import {
   uid,
 } from "./ui.js";
 import { datePicker } from "./planner-view.js";
+import { memberPicker } from "./member-picker.js";
 
 const pending = new Map();
 export const workspace = (op, values = {}) =>
@@ -118,6 +119,8 @@ export function searchEvents(state, edit, { targetDate, copied } = {}) {
   const cal = scopeSelect(state),
     text = input("search"),
     participant = input("text");
+  const people = memberPicker(state.user, () => readable(state, cal.value).map(c => c.id), participant, "one");
+  cal.addEventListener("change", people.clear);
   const labels = select([["", "全部标签"]]);
   const output = lines(),
     next = action("加载更多", () => {});
@@ -211,6 +214,7 @@ export function searchEvents(state, edit, { targetDate, copied } = {}) {
       field("标题或关键词", text),
       pair(field("搜索日历", cal), field("标签", labels)),
       field("参与人编号", participant),
+      people.node,
     ),
     output,
     next,
@@ -227,6 +231,7 @@ const activityKinds = {
   "event.create": "创建日程",
   "event.replace": "修改日程",
   "event.delete": "删除日程",
+  "event.restore": "恢复日程",
   "event.attend": "更新参与状态",
   "event.copy": "复制日程",
   "memo.save": "保存备忘",

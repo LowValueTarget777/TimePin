@@ -120,3 +120,9 @@ Web 个人模型与实例模型使用相同的预览语义。模型提出 `impor
 
 
 修改每月第几个星期几的日程时，如果新旧规则都是 `monthly`，省略 `repeat.weekOrdinal` 会保留原值。显式传 `weekOrdinal:0` 表示切回按月内日期重复。这一规则同样适用于来源导入预览、提交及分段；旧版客户端重建 `repeat` 时可保留此前选定的第 N 个或最后一个星期几。更换为其他频率或完整取消重复仍按提交内容执行。[月重复兼容样例](./cases/monthly-weekday.json)
+
+### 全天班次
+
+单日全天事件可携带 `shift`，工作班写 `{"kind":"work","start":"22:00","end":"06:00","zone":"Asia/Shanghai","breakMinutes":30}`，休息日写 `{"kind":"rest"}`。开始与结束不可相同，下班早于上班视为次日，休息分钟须小于排班的墙钟时长。工时按实际经过的分钟减休息时间，最低为零。重复规则的例外仍须使用单日日期。查询结果保留 shift。
+
+修改单日全天事件时，旧端省略 shift 和 shiftVersion 会保留原班次。改为定时或多日事件，或明确写入 `shiftVersion:1` 且不传 shift，可清除班次。提醒仍用事件顶层 reminderMinutes。跨端行为见 [shift.json](./cases/shift.json)。

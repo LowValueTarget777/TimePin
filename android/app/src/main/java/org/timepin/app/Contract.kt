@@ -15,7 +15,7 @@ class TimePin : Application() {
         night = mode
         Store.io.execute {
             for ((id,kind) in Widgets.installed(this)) {
-                if (Backdrops.resolve(this,id).mode == "system") Widgets.render(this,id,kind == "month")
+                if (Backdrops.resolve(this,id).mode == "system") Widgets.render(this,id,kind)
             }
         }
     }

@@ -167,7 +167,14 @@ class DraftRecoveryTest : InstrumentationTestCase() {
             val b = db.rows().book(cal)!!
             assertNotNull(db.rows().entry(cal, "private-server-event"))
             val local = create("my-offline-event")
-            requireOk(Commands(db).run(b, local))
+            val created = requireOk(Commands(db).run(b, local)).getJSONObject("record")
+            val addedAt = created.getLong("addedAt")
+            assertTrue(addedAt > 0L)
+            // The outbox freezes local creation order before the first upload. Recovery
+            // must preserve this exact command, including the generated order value.
+            val expected = local.copyJson().put("addedAt", addedAt)
+            val queued = db.rows().queue(cal).single()
+            assertEquals(canonical(expected), canonical(JSONObject(queued.command)))
             grant("remove")
             sync.all()
             assertEquals("none", db.rows().book(cal)!!.role)
@@ -176,7 +183,9 @@ class DraftRecoveryTest : InstrumentationTestCase() {
             val row = commands.run("drafts.list", obj()).getJSONArray("drafts").objects().single { it.getString("calendarId") == cal }
             assertEquals("revoked", row.getString("state"))
             val detail = commands.run("drafts.detail", obj("seq" to row.getLong("seq")))
-            assertEquals(canonical(local), canonical(JSONObject(detail.getString("input"))))
+            assertEquals(queued.seq, row.getLong("seq"))
+            assertEquals(queued.command, detail.getString("input"))
+            assertEquals(canonical(expected), canonical(JSONObject(detail.getString("input"))))
             assertFalse(detail.has("resolution"))
             assertTrue(runCatching { commands.run("sync.run", obj("calendarId" to cal)) }.isFailure)
             grant("editor")

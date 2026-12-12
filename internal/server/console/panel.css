@@ -623,3 +623,27 @@ td button,
   width: auto;
   justify-self: start;
 }
+.schedule-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(112px, 1fr);
+  gap: 10px;
+}
+.schedule-fields label,
+.schedule-fields select,
+.schedule-fields input {
+  min-width: 0;
+}
+.schedule-status {
+  padding: 16px;
+  background: var(--subtle);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.schedule-status dt {
+  white-space: nowrap;
+}
+@media (max-width: 380px), (min-width: 721px) and (max-width: 850px) {
+  .schedule-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

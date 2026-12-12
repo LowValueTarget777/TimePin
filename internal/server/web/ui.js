@@ -61,8 +61,8 @@ export async function api(path, data, { signal, readStream, expectedUser } = {})
   if (!r.ok) throw Object.assign(Error(result.error || "请求失败 " + r.status), { status: r.status });
   return result;
 }
-export async function command(payload) {
-  const r = await api("commands", { v: 1, ...payload });
+export async function command(payload, options) {
+  const r = await api("commands", { v: 1, ...payload }, options);
   if (r.code !== "ok")
     throw Error(
       {

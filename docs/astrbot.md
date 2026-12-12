@@ -76,7 +76,7 @@ TimePin 的 MCP 适配器是 `timepinctl mcp`，由 AstrBot 本地启动，经�
 ```
 
 4. 打开「人格设定」，编辑此群使用的人格，在工具列表找到 TimePin。只读查班时可点齿轮选取 `state`、`event_query`，保存后让该会话使用此人格，并选用支持工具调用的模型。先检查 `tools/list` 里的 `state`、`event_query`。让助手调用 `state` 取得日历编号，再测试“查询 2026 年 11 月 19 日的排班，按上海时区”。工具结果在 `content[0].text`，内容是 TimePin 的 JSON 回执。`isError:true` 表示该工具调用失败。工具可见性与实际访问权分别判断，每次读取都会核对令牌范围。
-5. 测试路径可分开定位。插件面板无法启动时检查二进制架构、执行权限和启动允许列表；能列工具却查不到日历时，在相同运行环境、相同 `TIMEPIN_URL/TIMEPIN_TOKEN` 下运行 `timepinctl state`。查得到日历但没有某天的班次时，用明确的 `calendarId`、`window` 和时区运行 `event.query`。MCP 成员入口与 `mcp-admin` 后台入口分别提供 35 和 27 个工具；群助手配置使用前者。
+5. 测试路径可分开定位。插件面板无法启动时检查二进制架构、执行权限和启动允许列表；能列工具却查不到日历时，在相同运行环境、相同 `TIMEPIN_URL/TIMEPIN_TOKEN` 下运行 `timepinctl state`。查得到日历但没有某天的班次时，用明确的 `calendarId`、`window` 和时区运行 `event.query`。MCP 成员入口与 `mcp-admin` 后台入口的[工具清单](./operation-index.md)分别列出。群助手只使用成员入口。
 
 ## 4. 接入时的验收顺序
 
@@ -91,3 +91,74 @@ TimePin 的 MCP 适配器是 `timepinctl mcp`，由 AstrBot 本地启动，经�
 | 撤销机器人的接口令牌 | 后续授权查询被拒绝 |
 
 服务器、CLI 和 stdio 工具的隔离实测可从仓库根目录运行 `python scripts/verify_api_cli.py` 重现。要验证真实群聊，再在测试群中走“识别 → 预览 → 确认 → 查班 → 撤销”，同时检查另一个成员和另一个群的确认被拒绝。
+
+## 5. 把 TimePin 的变更和提醒发给 AstrBot
+
+0.19.0 起，服务器可把一条自动化规则的结果签名投递给预先登记的地址。仓库中的 [Python 接收脚本](../examples/astrbot/timepin_webhook.py) 将一位成员、一本日历和一条规则固定到一个 AstrBot 会话。默认部署无须启动该脚本。只想在 TimePin 中查看执行记录时，选择「站内记录」即可。
+
+### 5.1 确认身份并配置目标
+
+1. 用本人**成员会话**登录 [CLI](./cli-guide.md)，清除当前进程中的 `TIMEPIN_TOKEN`。执行 `timepinctl state`，从 `user.id` 和 `calendars[].id` 取得成员和日历编号。普通日历令牌无权配置自动化。
+2. 为每个接收端生成独立随机密钥。例如在受信任的本机终端运行 `python -c "import secrets; print(secrets.token_hex(32))"`，将生成的整串字符同时保存到部署者的私有配置和接收端的密钥变量中。密钥按 UTF-8 文本使用。不要将配置、聊天凭据或投递记录放进仓库。
+3. 在服务器上创建仅 TimePin 服务身份可读的配置文件，例如 `/run/secrets/timepin-hooks.json`。示例中的密钥和成员编号必须替换。编号 `inbox` 保留给站内记录。
+
+```json
+[
+  {
+    "id": "roster-bot",
+    "name": "测试群班表通知",
+    "url": "http://127.0.0.1:19101/timepin",
+    "secret": "<替换为随机密钥>",
+    "members": ["<成员编号>"]
+  }
+]
+```
+
+4. 设置服务器环境变量 `TIMEPIN_WEBHOOKS_FILE=/run/secrets/timepin-hooks.json`，重启 TimePin。Docker 部署时只读挂载该文件，并确保容器内运行用户可读。列表中每项的 `members` 必须非空，成员只能选择授权给自己的目标名。URL 和密钥由部署者管理。
+5. 在个人自动化界面先创建**停用**的规则，选择该目标。用下列命令查询规则编号。将示例中的日历编号换成实际值，找到规则名称对应的 `items[].id`。
+
+```sh
+printf '%s\n' '{"calendarId":"your-calendar-id"}' | timepinctl automation.list
+```
+
+URL 使用 HTTPS，或限回环和私网 IP 的 HTTP。HTTP 连接实际拨号时会再次检查解析结果，支持指向私网的容器服务名。HTTP 中的摘要为明文，网络不可信时请在接收端前配置 HTTPS 反向代理。跨容器部署时，回环地址只指当前容器。可用同一私有网络中的接收端服务名，在接收端调整监听地址，不要直接将接收端端口发布到公网。
+
+### 5.2 设置接收脚本
+
+接收脚本需要 Python 3.9 或更高版本，仅使用标准库。AstrBot 在支持 HTTP API 的版本中可按 UMO 主动发送纯文本消息。在 WebUI 「设置 → OpenAPI」为接收脚本创建单独的密钥，只授予 `im`。从已确认的目标会话取得 UMO，例如从你已有插件的事件中读取 `event.unified_msg_origin`。请先确认发送目标有权看到日历摘要，尤其是群聊。参见 [AstrBot HTTP API](https://docs.astrbot.app/dev/openapi.html) 和 [权限对照](https://docs.astrbot.app/dev/openapi-scopes.html)。
+
+在运行接收脚本的环境中注入以下变量。建议用服务管理器的私有环境文件注入两项密钥。
+
+| 变量 | 设置 |
+|---|---|
+| `TIMEPIN_HOOK_SECRET` | 与配置中 `secret` 完全相同的文本，至少 32 字节 |
+| `TIMEPIN_MEMBER_ID`、`TIMEPIN_CALENDAR_ID`、`TIMEPIN_RULE_ID` | 上面核对过的三个编号 |
+| `TIMEPIN_HOOK_DATABASE` | 可写的私有持久路径，例如 `/data/timepin-relay.sqlite`，父目录须已存在 |
+| `TIMEPIN_HOOK_BIND`、`TIMEPIN_HOOK_PORT` | 默认 `127.0.0.1`、`19101`，接收路径固定为 `/timepin` |
+| `ASTRBOT_MESSAGE_URL` | 例如 `http://127.0.0.1:6185/api/v1/im/message`。与 AstrBot 不在同一主机时使用 HTTPS |
+| `ASTRBOT_IM_KEY` | AstrBot 的 IM 密钥，脚本自行添加 Bearer 前缀 |
+| `ASTRBOT_UMO` | 唯一接收会话，Webhook 内容不能更改此值 |
+
+官方 API 教程和权限页分别列出 `/api/v1/im/message` 与 `/api/v1/im/messages`。请先查当前 AstrBot 实例的 `/api/v1/openapi.json`，将实际支持的路径填入完整 URL。脚本只调用已配置的路径，不会自动更换路径重发。
+
+从仓库根目录运行 `python examples/astrbot/timepin_webhook.py`。仅在准备好向指定会话发送实际消息后启用规则。停用规则即可停止后续投递。撤销成员的出站权限时从配置中移除该成员并重启服务。更换群聊时应重新建立独立目标、密钥和规则。
+
+### 5.3 自己接收 Webhook
+
+服务端向登记的 URL 发送 JSON POST，正文包含 `id`、`calendarId`、`userId`、`ruleId`、`name`、`at`、`trigger`、`summary` 和 `count`。其中 `at` 是发生时间，签名时间取自请求头，两者均为 Unix 秒。验证顺序如下。
+
+1. 检查 `X-TimePin-Timestamp` 与接收机的时差不超过 300 秒，读取投递编号 `X-TimePin-Delivery`。
+2. 用时间戳、英文句点、投递编号、英文句点和**原始请求正文字节**依次拼接，以共享密钥计算 HMAC-SHA256。将 `sha256=` 与小写十六进制摘要拼接，用恒定时间比较校验 `X-TimePin-Signature`。不要先格式化或重新编码 JSON。
+3. 核对正文 `id` 等于投递编号，再按本地配置核对成员、日历与规则。示例按编号和正文摘要去重，已完成的重复请求返回 204，同编号不同正文返回 409。SQLite 记录仅含编号、摘要、时间和发送状态，处理新消息时清理超过 31 天的记录。
+4. 返回简短 2xx 回执。TimePin 超时为 8 秒，回执正文最多 8 KiB，不跟随重定向。失败会以同一编号重试。若消息平台已经处理，但响应在途中丢失或接收进程在写回执前退出，仍可能重复送达。可在规则执行记录中核对状态。
+
+### 5.4 零外发测试
+
+以下用例只使用回环地址和模拟的 IM 端点，无需登录 AstrBot 或配置真实密钥。第二条命令设置本机 Python 的绝对路径，启用 Go 发送端到 Python 接收脚本的互操作测试。
+
+```sh
+python3 -m unittest discover -s examples/astrbot -p test_timepin_webhook.py -v
+TIMEPIN_TEST_PYTHON="$(command -v python3)" go test -count=1 -run 'TestWebhook|TestAutomationDelivery' ./internal/server
+```
+
+检查有效签名、正文被修改、请求过期、跨账号路由、重复回执、进程重开后去重、下游错误与重试。模拟端点通过后，真实会话的送达和平台限制仍须独立验证。

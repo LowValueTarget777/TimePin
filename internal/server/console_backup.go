@@ -45,23 +45,33 @@ func snapshot(ctx context.Context, source, dir, dest string) error {
 	if _, err = src.ExecContext(ctx, "VACUUM INTO ?", temp); err != nil {
 		return err
 	}
-	copyDB, err := readOnlyDB(temp)
+	if err := verifySnapshot(ctx, temp, ""); err != nil {
+		return err
+	}
+	return os.Rename(temp, dest)
+}
+
+func verifySnapshot(ctx context.Context, path, slot string) (err error) {
+	copyDB, err := readOnlyDB(path)
 	if err != nil {
 		return err
+	}
+	defer func() { err = errors.Join(err, copyDB.Close()) }()
+	if slot != "" {
+		var saved string
+		if err := copyDB.QueryRowContext(ctx, "SELECT slot FROM backup_schedule WHERE singleton=1").Scan(&saved); err != nil || saved != slot {
+			return errors.New("unexpected snapshot slot")
+		}
 	}
 	var integrity string
 	err = copyDB.QueryRowContext(ctx, "PRAGMA quick_check").Scan(&integrity)
-	closeErr := copyDB.Close()
 	if err != nil {
 		return err
-	}
-	if closeErr != nil {
-		return closeErr
 	}
 	if integrity != "ok" {
 		return errors.New("snapshot integrity check failed")
 	}
-	return os.Rename(temp, dest)
+	return nil
 }
 
 type backupResult struct {

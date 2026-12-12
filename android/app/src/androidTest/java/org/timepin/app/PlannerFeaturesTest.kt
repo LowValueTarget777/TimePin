@@ -64,7 +64,7 @@ class PlannerFeaturesTest : InstrumentationTestCase() {
     fun testRoom4Upgrade() {
         val name="planner-migration-"+uid()
         val b=Book("mobile-"+uid(),"已连接的日历","#558866",origin="http://127.0.0.1",user="qa")
-        fun open()=Room.databaseBuilder(ctx,Store::class.java,name).addMigrations(Store.plannerMigration).build()
+        fun open()=Room.databaseBuilder(ctx,Store::class.java,name).addMigrations(Store.plannerMigration,Store.recoveryMigration).build()
         try {
             val original=open()
             try {
@@ -74,12 +74,15 @@ class PlannerFeaturesTest : InstrumentationTestCase() {
                     "operationId" to uid(),"event" to obj("title" to "原班次","span" to allDay(monday).json()))))
             } finally { original.close() }
             android.database.sqlite.SQLiteDatabase.openDatabase(ctx.getDatabasePath(name).path,null,0).use {
-                it.execSQL("DROP TABLE planner_materials"); it.version=4
+                it.execSQL("DROP TABLE planner_materials")
+                it.execSQL("DROP TABLE book_trash")
+                it.execSQL("DROP TABLE event_history")
+                it.version=4
             }
             val upgraded=open()
             try {
                 val db=upgraded
-                assertEquals(5,db.openHelper.readableDatabase.version)
+                assertEquals(6,db.openHelper.readableDatabase.version)
                 assertEquals(b,db.rows().book(b.id)); assertEquals("shift",db.rows().live(b.id).single().id)
                 assertEquals(1,db.rows().queue(b.id).size)
                 assertTrue(db.rows().plannerMaterials(b.id,"memo").isEmpty())

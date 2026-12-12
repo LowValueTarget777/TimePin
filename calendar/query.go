@@ -199,7 +199,7 @@ func query(window Window, defaultColor string, candidates iter.Seq[Record]) repl
 			color = defaultColor
 		}
 		add := func(on string, span Span) bool {
-			item, visible := w.rank(Occurrence{AddedAt: record.AddedAt, EventID: record.ID, On: on, Title: e.Title, Color: color, Span: span, Version: record.Version, Pinned: e.Pinned, LabelID: e.LabelID, Countdown: e.Countdown, ReminderMinutes: e.ReminderMinutes, Participants: e.Participants})
+			item, visible := w.rank(Occurrence{Shift: e.Shift, AddedAt: record.AddedAt, EventID: record.ID, On: on, Title: e.Title, Color: color, Span: span, Version: record.Version, Pinned: e.Pinned, LabelID: e.LabelID, Countdown: e.Countdown, ReminderMinutes: e.ReminderMinutes, Participants: e.Participants})
 			if visible {
 				list = append(list, item)
 			}

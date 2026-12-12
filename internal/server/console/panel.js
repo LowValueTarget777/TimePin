@@ -32,7 +32,7 @@ const pages = {
   settings: [
     "实例设置",
     "settings",
-    "配置注册方式、共用模型并查看数据库状态。",
+    "配置注册方式、共用模型和自动备份，查看数据库状态。",
   ],
   releases: ["版本管理", "upload", "发布安卓安装包，管理成员可下载的版本。"],
   history: ["操作记录", "history", "按时间查看最近 1,000 条成功的后台变更。"],
@@ -262,6 +262,78 @@ async function modelForm(container, data) {
     ),
   );
 }
+async function schedulePanel() {
+  const s = await read("instance.backupSchedule");
+  const enabled = select(
+      [["off", "关闭"], ["on", "每天备份"]],
+      s.enabled ? "on" : "off",
+    ),
+    clock = input("time", s.time),
+    count = input("number", s.retention),
+    zones = new Set([
+      s.timeZone,
+      "UTC",
+      "Asia/Shanghai",
+      Intl.DateTimeFormat().resolvedOptions().timeZone,
+      ...(Intl.supportedValuesOf?.("timeZone") ?? []),
+    ]),
+    zone = select(Array.from(zones, (z) => [z, z]), s.timeZone);
+  count.min = "1";
+  count.max = "365";
+  count.required = clock.required = true;
+  const fields = form(
+    "保存备份计划",
+    async () => {
+      await write("instance.backupScheduleSave", {
+        enabled: enabled.value === "on",
+        time: clock.value,
+        timeZone: zone.value,
+        retention: count.valueAsNumber,
+      });
+      message("自动备份计划已保存");
+      await render();
+    },
+    node(
+      "div",
+      "schedule-fields",
+      field("自动备份", enabled),
+      field("执行时间", clock),
+      field("备份时区", zone),
+      field("保留份数", count),
+    ),
+    el("small", "保留 1 至 365 份。新备份校验通过后才会清理旧的自动备份，手动备份始终保留。", "release-hint"),
+  );
+  let fmt;
+  try {
+    fmt = new Intl.DateTimeFormat("zh-CN", {
+      timeZone: s.timeZone, dateStyle: "medium", timeStyle: "short", hour12: false,
+    });
+  } catch {
+    // The server may have newer time-zone names than this browser.
+    fmt = new Intl.DateTimeFormat("zh-CN", {
+      timeZone: "UTC", dateStyle: "medium", timeStyle: "short", hour12: false,
+    });
+  }
+  const status = node(
+    "dl",
+    "system-list schedule-status",
+    el("dt", s.lastError && s.enabled ? "自动重试" : "下次执行"),
+    el("dd", s.enabled ? fmt.format(s.nextAt * 1000) : "已关闭"),
+    el("dt", "上次执行"),
+    el("dd", s.lastAt ? fmt.format(s.lastAt * 1000) : "尚未执行"),
+  );
+  if (s.lastAt) status.append(
+    el("dt", "执行结果"),
+    el("dd", s.lastError || "已通过完整性校验", s.lastError ? "danger" : ""),
+  );
+  if (s.lastFile) status.append(el("dt", "最近成功"), el("dd", s.lastFile));
+  status.append(el("dt", "显示时区"), el("dd", fmt.resolvedOptions().timeZone));
+  return panel(
+    "自动备份计划",
+    node("div", "settings-columns", fields, status),
+    tag(s.enabled ? "已启用" : "已关闭", s.enabled ? "green" : "neutral"),
+  );
+}
 async function backupPanel(root) {
   const list = el("div"),
     more = action("更早备份", load),
@@ -291,7 +363,8 @@ async function backupPanel(root) {
           "backup-row",
           el(
             "strong",
-            timeLabel(b.at) + " · " + (b.bytes / 1048576).toFixed(2) + " MiB",
+            (b.file.startsWith("timepin-auto-") ? "自动" : "手动") +
+              " · " + timeLabel(b.at) + " · " + (b.bytes / 1048576).toFixed(2) + " MiB",
           ),
           file,
         ),
@@ -301,6 +374,7 @@ async function backupPanel(root) {
     more.hidden = !r.more;
   }
   root.append(
+    await schedulePanel(),
     panel("数据库备份", node("div", "backup-list", list, more), create),
   );
   more.hidden = true;

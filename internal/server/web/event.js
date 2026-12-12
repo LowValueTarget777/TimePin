@@ -18,6 +18,9 @@ import {
 } from "./ui.js";
 import { appendActions, richFields } from "./event-collaboration.js";
 import { writeWorkspace } from "./workspace.js";
+import { recovery } from "./recovery.js";
+import { shiftFields, shiftLabel } from "./shift.js";
+import { memberPicker } from "./member-picker.js";
 const parts = new Map();
 const frequentZones = new Map([
   ["Asia/Shanghai", "中国标准时间"],
@@ -32,7 +35,7 @@ const frequentZones = new Map([
   ["Australia/Sydney", "悉尼"],
   ["UTC", "协调世界时"],
 ]);
-function timeZoneSelect(current) {
+export function timeZoneSelect(current) {
   const picker = select([]);
   const common = el("optgroup");
   common.label = "当前及常用时区";
@@ -197,7 +200,7 @@ export async function eventEditor(
       el("h3", item.title),
       el("p", (cal?.name || state.publicName) + " · " + item.on),
       el("p", item.span.start + " — " + item.span.end),
-      el("p", item.span.zone || "全天", "subtle"),
+      el("p", item.span.zone || shiftLabel(item.shift), "subtle"),
     );
     if (record)
       appendActions(body, state, cal, record, item, refresh, date, false, () =>
@@ -308,6 +311,8 @@ export async function eventEditor(
   };
   updatePattern();
   const attendees = input("text", (event?.participants || []).join(", "));
+  const people = memberPicker(state.user, () => [calSel.value], attendees, "many");
+  calSel.addEventListener("change", people.clear);
   const clearExceptions = input("checkbox");
   const eventId = record?.id || "e-" + uid();
   let previous = "",
@@ -335,6 +340,18 @@ export async function eventEditor(
     pair(field("开始", start), field("结束（全天含当日）", end)),
     field("时区", tz),
   ];
+  const shift = !one && event?.shift && shiftFields(event.shift, timeZoneSelect, true);
+  if (shift) {
+    const updateShift = () => {
+      shift.fields.hidden = kind.value !== "date" || start.value !== end.value;
+      for (const control of shift.fields.querySelectorAll("input,select"))
+        control.disabled = shift.fields.hidden;
+      if (!shift.fields.hidden) shift.kind.dispatchEvent(new Event("change"));
+    };
+    for (const control of [kind, start, end]) control.addEventListener("change", updateShift);
+    fields.push(shift.fields);
+    updateShift();
+  }
   if (!one)
     fields.push(
       colors.box,
@@ -342,6 +359,7 @@ export async function eventEditor(
       repeatFields,
       patternField,
       field("参与人编号（逗号分隔，可选）", attendees),
+      people.node,
       extras.details,
     );
   if (!one && !following && event?.exceptions?.length) {
@@ -370,6 +388,13 @@ export async function eventEditor(
           : { title: title.value.trim(), span: value };
         if (!one) {
           Object.assign(updated, extras.values(), { detailsVersion: 1 });
+          if (shift) {
+            updated.shiftVersion = 1;
+            if (kind.value === "date" && start.value === end.value) {
+              updated.shift = shift.value();
+              if (updated.shift?.kind === "rest") updated.reminderMinutes = [];
+            }
+          }
           if (colors.selected()) updated.color = colors.selected();
           if (attendees.value.trim())
             updated.participants = attendees.value
@@ -423,6 +448,7 @@ export async function eventEditor(
       eventEditor(state, refresh, date, item),
     );
     const tools = row(
+      action("历史版本", () => recovery(state, refresh, record)),
       action(
         event?.repeat ? "删除整个系列" : "删除日程",
         async () => {

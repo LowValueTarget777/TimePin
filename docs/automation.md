@@ -96,6 +96,8 @@ OpenAPI 中的 `aiChat` 接收 `operationId,calendarId,zone,message` 和可选 `
 
 独立后台 CLI 与 `mcp-admin` 同步提供实例目录、后台变更记录、团组与日历权限、注册码与恢复码、分享回收、数据库备份等工具。使用 `timepinctl instance.overview` 查看实例，向 `timepinctl instance.directory` 提交 `{"section":"calendars","offset":0}` 分页查询。个人 MCP 仍只列日历工具。[后台操作目录](../contract/v1/web.md#实例运维接口)
 
+后台可用 `instance.backupSchedule` 查询每日自动备份，`instance.backupScheduleSave` 修改开关、备份时间、时区及保留份数。详见[自动备份操作说明与 CLI 示例](./backup-schedule.md)。
+
 ## Web 助手的模型来源
 
 首次打开个人 Web 助手时选中服务器模型。打开「个人设置 → 助手与导入 → 模型来源」可查看可用状态。在未开通的账号中，助手给出开通提示并暂停发送。选择「添加个人模型」可以从 DeepSeek 等预设开始，也可以添加自定义兼容接口。「保存并使用」会将新配置设为当前来源。助手里的来源选择器也可以随时切回服务器。
@@ -150,3 +152,59 @@ Web 和已登录的安卓助手提供「创建日历」入口。点选后进入�
 ```json
 {"calendarId":"work","date":"2026-12-01","timeZone":"Asia/Shanghai","image":"data:image/jpeg;base64,..."}
 ```
+
+### 找回误删日程和日历
+
+先取回收站列表。日程用 `event.trash`，查修改前的版本用 `event.history`。确认标题、日期与要恢复的历史版本后，将该行 seq 填到 revision，将同一行的 baseVersion 原样传回。下例中的编号应换成实例实际值。
+
+```powershell
+'{"calendarId":"CAL"}' | timepinctl event.trash
+'{"calendarId":"CAL","eventId":"SHIFT"}' | timepinctl event.history
+'{"calendarId":"CAL","eventId":"SHIFT","revision":18,"baseVersion":4,"operationId":"recover-01"}' | timepinctl event.restore
+timepinctl calendar.trash
+'{"target":"CAL","revision":"bin-abc","operationId":"recover-book-01"}' | timepinctl calendar.restore
+```
+
+恢复整本日历需成员会话和列表中对应的字符串 revision。超时重试使用原操作编号。收到 409 应先刷新核对。MCP 同样支持这些工具，名称里的点号换成下划线。后台计划请看[自动备份](./backup-schedule.md)。
+
+### 为班表安排夜班
+
+以下 PowerShell 示例创建可复用的夜班模板，再给单日排班。请将 CAL 换成目标日历编号，修改日期时同时更新 externalId。先检查 import.preview 返回的逐行 outcome，只有预期新增或更新时才提交。示例中的 baseVersion 为 0，已存在的日期会得到冲突。修订时应传预览列出的实际版本。
+
+```powershell
+'{"calendarId":"CAL","operationId":"template-1","id":"night","baseVersion":0,"name":"夜班","color":"#336699","shift":{"kind":"work","zone":"Asia/Shanghai","start":"22:00","end":"06:00","breakMinutes":30},"reminderMinutes":[30]}' | timepinctl shift.save
+$batch = '{"calendarId":"CAL","operationId":"roster-1","batch":{"source":"roster-default","rows":[{"externalId":"2026-11-02","baseVersion":0,"event":{"title":"夜班","shiftVersion":1,"span":{"kind":"date","start":"2026-11-02","end":"2026-11-03"},"shift":{"kind":"work","zone":"Asia/Shanghai","start":"22:00","end":"06:00","breakMinutes":30},"reminderMinutes":[30]}}]}}'
+$batch | timepinctl import.preview
+$batch | timepinctl import.commit
+'{"calendarId":"CAL","start":"2026-11-01","end":"2026-12-01","standardMinutes":420}' | timepinctl shift.stats
+```
+
+同一班表每个日期一个班次。为多人排班时分别使用不同的来源编号。普通图片用原图字节的 SHA-256 区分来源，按原始日期和同日序号区分行。班表修订改用固定来源与修订后日期，便于不同截图更新同一班次。未提交的行不删除，手改冲突需单独核对。
+
+### 把班表变化推到自动化中心
+
+用个人会话登录，通过 `automation.list` 查看本日历可用目标。示例仅写入站内投递记录，需把 CAL 替换为真实编号。
+
+```powershell
+'{"calendarId":"CAL"}' | timepinctl automation.list
+'{"calendarId":"CAL","operationId":"rule-add-1","id":"shift-notice","baseVersion":0,"name":"改班","enabled":true,"trigger":"change","time":"20:00","timeZone":"Asia/Shanghai","keyword":"班","participantOnly":false,"destination":"inbox"}' | timepinctl automation.save
+'{"calendarId":"CAL"}' | timepinctl automation.log
+```
+
+要改成外部通知，先按 [AstrBot 接收配置](./astrbot.md) 在服务器配置签名地址和获准成员。用返回的目标编号替换 destination，更新操作编号和 baseVersion，再提交。操作超时才复用原编号。Web 和手机会在用户确认后创建助手建议的规则。普通规则执行无需模型。
+
+## 共同空闲和双人换班
+
+成员会话调用 `collab.members` 取得用户编号。每人自行用 `availability.share` 选择忙闲来源，发起人用 `availability.query` 指定日期、时区和成员。查询不会返回他人的来源、忙碌原因或日程标题。用 `poll.create` 邀请成员选择候选日，`poll.vote` 交空列表可撤票。换班方先核对各自参加的工作班，再用 `swap.request` 传两条事件编号和版本。对方以本人的会话运行 `swap.respond`。若有一条已被编辑，重新查看后再申请。对话仅在本人确认后提交写入。详见 [操作目录](./operation-index.md)。
+
+## 文件与订阅
+
+通过 `ics.preview` 传入原文、时区和日历编号，把得到的 batch 交给 `import.preview`。逐行核对基准版本后再 `import.commit`，需要还原时用原有批次撤销。整本导出调用 `ics.export`，把返回的 content 原样写入 UTF-8 文件。接口范围见 [操作目录](./operation-index.md)，第三方客户端见 [CalDAV](../contract/v1/caldav.md)。
+
+成员显式创建 `subscription.add` 后由实例调度，首次约 15 秒后拉取。正常间隔 6 小时，失败从 5 分钟开始退避。相同文件摘要跳过，删除订阅不会删日程。服务端拒绝非公网地址、非 HTTPS、非 443 端口及重定向。模型可列出订阅、提案刷新或取消。文件原文和订阅地址由用户直接提供，无需转交模型。
+
+## 用一句话创建提醒
+
+先选择一本日历，再输入「每晚八点告诉我明天的班次，放进站内记录」。助手可用 `automation.list` 核对目的地，生成 `automation.save` 提案。核对日历、时区、时间、成员筛选和目的地后确认。重试确认复用原回执，未确认不会创建规则。
+
+成员会话可用 `memory.detail` 和 `memory.update` 管理措辞、班次习惯等个人偏好。开启后会把内容交给所选模型服务，不要保存密码、接口密钥或其他人的隐私。关闭会清空当前偏好，历史备份及先前已发出的请求不受影响。语音识别只填入输入框。

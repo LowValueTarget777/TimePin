@@ -1,6 +1,7 @@
 // Run with playwright-cli run-code --filename on a local TimePin Web tab.
 async (tab) => {
-  const origin = new URL(tab.url()).origin;
+  const {origin, hostname} = new URL(tab.url());
+  if (!["127.0.0.1", "localhost"].includes(hostname)) throw Error("请使用回环测试实例");
   const context = await tab.context().browser().newContext({ reducedMotion: "reduce" });
   const page = await context.newPage();
   const calendar = (id, name) => ({ id, name, ownerKind: "person", ownerId: "fixture", role: "manager", visible: true, color: "#fe9100" });
@@ -43,6 +44,7 @@ async (tab) => {
         json = { text: "收到：" + payload.message };
       }
       else if (payload.op === "display.detail") json = display;
+      else if (payload.op === "memory.detail") json = {enabled:false,text:"",version:0};
       else if (payload.op === "event.query") json = { code: "ok", occurrences: [] };
       else throw Error("Unexpected request: " + path);
       await route.fulfill({ json });

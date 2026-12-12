@@ -21,7 +21,7 @@ TimePin 原创部分由 LowValueTarget 以 MIT 许可证发布。下表按分发
 
 | 模块 | 版本 | 随附声明 |
 |---|---|---|
-| Go 标准库及其内置依赖 | 1.26.11 | [许可与专利授权](./licenses/go/go-runtime.txt) · [内置模块](./licenses/go/go-vendor.txt) |
+| Go 标准库及其内置依赖 | 1.26.12 | [许可与专利授权](./licenses/go/go-runtime.txt) · [内置模块](./licenses/go/go-vendor.txt) |
 | github.com/dustin/go-humanize | v1.0.1 | [许可](./licenses/go/github.com_dustin_go-humanize.txt) |
 | github.com/google/uuid | v1.6.0 | [许可](./licenses/go/github.com_google_uuid.txt) |
 | github.com/mattn/go-isatty、github.com/ncruces/go-strftime（Windows 构建） | v0.0.20、v1.0.0 | [go-isatty](./licenses/go/github.com_mattn_go-isatty.txt) · [go-strftime](./licenses/go/github.com_ncruces_go-strftime.txt) |

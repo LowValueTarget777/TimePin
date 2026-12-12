@@ -23,13 +23,13 @@ private const val TAKE_SCAN=5842
 private const val PICK_ATTACHMENT=5843
 private const val SAVE_ATTACHMENT=5844
 
-private fun MainActivity.target(book:Book) = Bundle().apply {
+internal fun MainActivity.target(book:Book) = Bundle().apply {
     putString("book",book.id); putString("origin",book.origin); putString("user",book.user)
     val account=Account.read(this@target)
     putString("session",account?.let { hash(it.origin,it.user,it.cookie) })
 }
 
-private fun MainActivity.pick(intent:Intent,code:Int,target:Bundle) {
+internal fun MainActivity.pick(intent:Intent,code:Int,target:Bundle) {
     plannerTarget=target
     try { startActivityForResult(intent,code) } catch(e:android.content.ActivityNotFoundException) {
         plannerTarget=null
@@ -114,7 +114,7 @@ internal fun PlannerScreen.previewPhoto(b:Book,event:String,post:JSONObject) = w
 }
 
 internal fun PlannerScreen.mediaResult(code:Int,status:Int,data:Intent?) = with(app) {
-    if(code !in PICK_SCAN..SAVE_ATTACHMENT) return@with
+    if(code !in PICK_SCAN..SAVE_CALENDAR) return@with
     val args=plannerTarget ?: return@with
     plannerTarget=null
     val camera=args.getString("camera")
@@ -132,13 +132,14 @@ internal fun PlannerScreen.mediaResult(code:Int,status:Int,data:Intent?) = with(
         if(book==null) { clearPhoto(); message("该日历已不可用"); return@checked }
         val event=args.getString("event").orEmpty()
         when(code) {
+            OPEN_CALENDAR, SAVE_CALENDAR -> CalendarFiles(this@mediaResult).handle(book, uri, args)
             PICK_SCAN,TAKE_SCAN -> {
                 message("正在识别图片…")
                 checked(account,true,{
-                    val image=try { CalendarMedia.readImage(app,uri) } finally { clearPhoto() }
-                    try { CalendarMedia.scan(app,image,book.serverId,LocalDate.parse(args.getString("day")),account,args.getBoolean("personal")) }
+                    val (source, image) = try { scanSource(app, uri) to CalendarMedia.readImage(app,uri) } finally { clearPhoto() }
+                    try { source to CalendarMedia.scan(app,image,book.serverId,LocalDate.parse(args.getString("day")),account,args.getBoolean("personal")) }
                     finally { image.recycle() }
-                }) { found -> previewScan(book,found) }
+                }) { (source, found) -> previewScan(book,found,source) }
             }
             PICK_ATTACHMENT -> checked(account,false,{
                 val resolver=contentResolver
@@ -170,9 +171,20 @@ internal fun PlannerScreen.mediaResult(code:Int,status:Int,data:Intent?) = with(
     }
 }
 
-internal fun PlannerScreen.previewScan(b:Book,found:JSONArray) = with(app) {
+internal fun PlannerScreen.previewScan(b:Book,found:JSONArray,source:String) = with(app) {
     if(found.length()==0) { message("没有识别到日期明确的日程"); return@with }
     val box=padded()
+    val roster = CheckBox(app).apply {
+        text = "班表修订模式"
+        setTextColor(ink)
+    }
+    box.addView(roster)
+    val rosterId = field("班表编号", "default").apply { visibility = android.view.View.GONE }
+    box.addView(rosterId)
+    roster.setOnCheckedChangeListener { _, checked ->
+        rosterId.visibility = if (checked) android.view.View.VISIBLE else android.view.View.GONE
+    }
+    box.addView(text("默认核对同一张图片。修订时请使用原班表编号，按日期匹配，每天一条，缺少的日期保持原样。", 13, muted))
     val items=found.objects().map { event ->
         val draft=event.copyJson()
         val check=CheckBox(app).apply {
@@ -192,15 +204,12 @@ internal fun PlannerScreen.previewScan(b:Book,found:JSONArray) = with(app) {
         box.addView(time)
         Triple(check,title,draft)
     }
-    val key=uid()
-    form("核对识别结果",box,"导入勾选日程") { dlg ->
-        val rows=items.filter { it.first.isChecked }.map {
-            obj("event" to normalize(it.third.copyJson().put("title",it.second.text.toString())))
+    form("核对识别结果",box,"预览勾选日程") { dlg ->
+        val selected = items.map {
+            if (it.first.isChecked) it.third.copyJson().put("title", it.second.text.toString()) else null
         }
-        require(rows.isNotEmpty()) { "请至少选择一条" }
-        val batch=obj("source" to "image-scan","rows" to JSONArray(rows))
-        val args=obj("v" to 1,"op" to "import.commit","calendarId" to b.id,"operationId" to key,"batch" to batch)
-        execute(b,args) { dlg.dismiss(); reload(); autoSync(); message("已导入 ${rows.size} 条日程") }
+        val batch = scanBatch(source, found.objects(), selected, roster.isChecked, rosterId = rosterId.text.toString().trim())
+        previewShiftBatch(b, batch) { dlg.dismiss() }
     }
     Unit
 }

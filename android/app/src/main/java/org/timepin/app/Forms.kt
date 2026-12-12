@@ -112,11 +112,13 @@ fun MainActivity.editEvent(cal: String? = null, eventId: String? = null, occurre
         }
         form.addView(zoneLabel)
         form.addView(zonePicker)
+        val shiftFields = old?.optJSONObject("shift")?.let { ShiftFields(this, form, it) }
         fun times() {
             zoneLabel.visibility = if (all.isChecked) View.GONE else View.VISIBLE
             zonePicker.visibility = zoneLabel.visibility
             start.second.visibility = if (all.isChecked) View.GONE else View.VISIBLE
             end.second.visibility = start.second.visibility
+            shiftFields?.show(all.isChecked)
         }
         times()
         all.setOnCheckedChangeListener { _, _ -> times() }
@@ -195,8 +197,20 @@ fun MainActivity.editEvent(cal: String? = null, eventId: String? = null, occurre
             form.addView(this)
         } else null
         val details = PlannerEventFields(this, b, old) { tint -> color = tint; swatches() }
+        var participants = old?.array("participants")?.strings().orEmpty().toSet()
+        if (b.origin.isNotEmpty() && b.publication.isEmpty()) {
+            val pick = button("选择参与人 · ${participants.size}") {}
+            pick.setOnClickListener {
+                planner.pickParticipants(b, participants) { selected ->
+                    participants = selected
+                    pick.text = "选择参与人 · ${selected.size}"
+                }
+            }
+            form.addView(pick)
+        }
         form.addView(button("地点、标签与更多设置") { details.open() })
         if (r != null) form.addView(button("讨论、参与和复制") { planner.eventActions(b, r) })
+        val history = if (r != null && b.publication.isEmpty()) button("历史版本") {}.also { form.addView(it) } else null
         var del: TextView? = null
         if (r != null) {
             del = button("删除事件") {}
@@ -221,6 +235,8 @@ fun MainActivity.editEvent(cal: String? = null, eventId: String? = null, occurre
                         .put("span", s.json())
                         .put("color", color)
                 details.applyTo(event)
+                if (participants.isNotEmpty()) event.put("participants", JSONArray(participants)) else event.remove("participants")
+                shiftFields?.applyTo(event, s)
                 val rule = rules[repeat.selectedItemPosition]
                 if(clearExceptions?.isChecked==true) event.remove("exceptions")
                 if (rule != old?.optJSONObject("repeat")?.optString("frequency").orEmpty()) {
@@ -260,6 +276,9 @@ fun MainActivity.editEvent(cal: String? = null, eventId: String? = null, occurre
                     autoSync()
                 }
             }
+        history?.setOnClickListener {
+            RecoveryScreen(this).events(b, requireNotNull(eventId)) { dialog.dismiss() }
+        }
         if (del != null && r != null)
             del.setOnClickListener {
                 calendarDialog()
@@ -361,19 +380,24 @@ fun MainActivity.settings(): View {
             }
         }
         SettingGroup.WIDGETS -> {
-            item("添加桌面月历到桌面",R.drawable.ic_calendar) { pinCalendarWidget(true) }
-            item("添加近期日程到桌面",R.drawable.ic_list) { pinCalendarWidget(false) }
+            item("添加桌面月历到桌面",R.drawable.ic_calendar) { pinCalendarWidget("month") }
+            item("添加近期日程到桌面",R.drawable.ic_list) { pinCalendarWidget("agenda") }
+            item("添加日程卡片到桌面",R.drawable.ic_widgets) { pinCalendarWidget("focus") }
         }
         SettingGroup.THEME -> return appearanceSettings()
     }
     return v
 }
 
-internal fun MainActivity.pinCalendarWidget(month: Boolean) {
-    val provider = if (month) MonthWidget::class.java else AgendaWidget::class.java
+internal fun MainActivity.pinCalendarWidget(kind: String) {
+    val provider = when(kind) {
+        "month" -> MonthWidget::class.java
+        "focus" -> FocusWidget::class.java
+        else -> AgendaWidget::class.java
+    }
     if (!Widgets.requestPin(this, android.content.ComponentName(this,provider)))
         calendarDialog().setTitle("添加桌面组件")
-            .setMessage("长按桌面空白处，打开小组件列表，选择 TimePin 的月历或近期日程。")
+            .setMessage("长按桌面空白处，打开小组件列表，选择 TimePin 的月历、近期日程或日程卡片。")
             .setPositiveButton("好",null).show()
     else message("已请求桌面添加组件")
 }
@@ -393,7 +417,7 @@ fun MainActivity.chooseTheme() {
 
 private fun MainActivity.instanceChatBooks(): List<Book> {
     val account = Account.read(this)
-    val owner = account?.let { it.origin + "/" + it.user }.orEmpty()
+    val owner = chatSession(account)
     if (serverChatOwner != owner) {
         serverChatOwner = owner
         serverChatBooks = null
@@ -440,6 +464,15 @@ fun MainActivity.chatPanel(): View {
     val f = padded()
     val personal = prefs.getBoolean("personal", true)
     val account = Account.read(this)
+    val owner = chatSession(account)
+    if (chatOwner != owner) {
+        if (chatOwner.isNotEmpty()) {
+            draft = ""
+            chatBookIds = null
+            chatSelections.clear()
+        }
+        chatOwner = owner
+    }
     val available = when {
         chatMode == "account" -> emptyList()
         personal || chatMode == "device" -> books.filter { it.role != "none" }
@@ -447,12 +480,10 @@ fun MainActivity.chatPanel(): View {
     }
     val selected = available.filter { chatBookIds?.contains(it.id) != false }
     val canSend = if (chatMode == "account") account != null else selected.isNotEmpty()
-    val key = chatMode + account?.origin + account?.user + selected.joinToString("|") { it.origin + it.user + it.id + it.role } + personal
+    val key = hash(chatMode, owner, personal.toString(),
+        JSONArray(selected.map { JSONArray(listOf(it.origin, it.user, it.id, it.role)) }).toString())
     if (historyKey != key) {
-        while (history.length() > 0) history.remove(0)
-        conversation = ""
-        chatPartial = ""
-        retryChat = null
+        resetConversation()
         historyKey = key
     }
     val modes = linkedMapOf("calendar" to "日历日程","account" to "账号管理","device" to "本机设备")
@@ -512,6 +543,12 @@ fun MainActivity.chatPanel(): View {
         }
     )
     f.addView(header)
+    chatRecovery?.let { (book, id) ->
+        f.addView(button("查看历史与恢复 · " + book.name) {
+            if (owner == chatSession(Account.read(this)) && key == historyKey)
+                RecoveryScreen(this).events(book, id) { resetConversation(); reload() }
+        }.apply { isEnabled = !modelBusy })
+    }
     if (chatMode == "calendar" && !personal && serverChatError.isNotEmpty()) {
         f.addView(text(serverChatError, 14, muted))
         f.addView(button("重新读取日历") { refreshChatBooks = true; reload() })
@@ -549,6 +586,8 @@ fun MainActivity.chatPanel(): View {
         }
     }
     f.addView(chatLog, weighted(false))
+    if (conversation.isNotBlank()) chatLog.post { chatLog.fullScroll(View.FOCUS_DOWN) }
+    f.addView(assistantActions())
     val input = field(if (chatMode == "account") "例如：创建一本叫排班的日历" else "例如：把周五的早班改到下午", draft)
     input.setSelection(input.text.length)
     input.addTextChangedListener(
@@ -595,12 +634,17 @@ fun MainActivity.chatPanel(): View {
         reload()
         Store.net.execute {
             val response=runCatching {
+                require(Account.read(this) == account && historyKey == key) { "账号或对话范围已改变" }
                 if (chatMode == "calendar") Assistant(this,db).chat(selected,msg,past,personal,stream,op)
                 else ActionAssistant(this,db).chat(chatMode,selected.map { it.id }.toSet(),msg,past,personal,stream,op)
             }
             runOnUiThread {
                 modelBusy=false; chatStream=null
-                if (isDestroyed || historyKey!=key) return@runOnUiThread
+                if (isDestroyed) return@runOnUiThread
+                if (historyKey!=key || Account.read(this)!=account) {
+                    reload()
+                    return@runOnUiThread
+                }
                 response.onFailure {
                     conversation += chatPartial + "\n" + (if(stream.cancelled) "已停止接收回复" else it.message ?: "模型调用失败") + "\n"
                     draft=msg
@@ -612,17 +656,7 @@ fun MainActivity.chatPanel(): View {
                     conversation+="助手　"+t.text+"\n"
                     if(t.proposal!=null || t.confirmation.isNotEmpty()) {
                         val target=selected.find{it.id==t.target} ?: selected.firstOrNull()
-                        calendarDialog().setTitle("核对日历操作")
-                            .setMessage(t.text+"\n"+(t.proposal?.toString(2) ?: ""))
-                            .setNegativeButton("取消",null).setPositiveButton("确认执行") { _,_ ->
-                                work(Store.net,{
-                                    if (t.action != null) ActionAssistant(this,db).confirm(t)
-                                    else Assistant(this,db).confirm(requireNotNull(target),t)
-                                }) {
-                                    conversation+=it+"\n"; refreshChatBooks = true; reload()
-                                    if (t.action == null) autoSync()
-                                }
-                            }.show()
+                        reviewAssistantTurn(t, target, key, account)
                     }
                 }
                 chatPartial="";reload()

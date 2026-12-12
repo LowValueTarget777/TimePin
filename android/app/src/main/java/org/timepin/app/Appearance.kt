@@ -96,7 +96,7 @@ enum class SettingGroup(val title: String, val detail: String, val symbol: Int, 
     IMPORT("导入日历", "识别手机系统日历", R.drawable.ic_upload, 0xff26775C.toInt()),
     CONNECTION("账号与同步", "NAS、共享与冲突", R.drawable.ic_sync, 0xff476BA6.toInt()),
     MODEL("日历助手", "个人模型与接口", R.drawable.ic_spark, 0xff8260A6.toInt()),
-    WIDGETS("桌面组件", "月历与近期日程", R.drawable.ic_widgets, 0xffAD5B39.toInt()),
+    WIDGETS("桌面组件", "月历、近期日程与日程卡片", R.drawable.ic_widgets, 0xffAD5B39.toInt()),
     DISPLAY("显示设置", "周起始、节假日与字号", R.drawable.ic_calendar, 0xff28775F.toInt()),
     REMINDERS("日程通知", "提前时间与提醒日历", R.drawable.ic_clock, 0xff866031.toInt()),
     ABOUT("关于", "版本与更新", R.drawable.ic_server, 0xff476BA6.toInt()),
@@ -255,13 +255,14 @@ internal fun MainActivity.appearanceSettings(): View {
             when (date.fontSize) { 12 -> "小字"; 14 -> "标准字"; 16 -> "大字"; else -> "特大字" }) { showSettings(SettingGroup.DISPLAY) })
     val widgets = section("桌面小组件")
     val installed = Widgets.installed(this)
-    for ((kind,label) in listOf("month" to "月历", "agenda" to "近期日程")) {
+    for ((kind,label) in listOf("month" to "月历", "agenda" to "近期日程", "focus" to "日程卡片")) {
         val ids = installed.filterValues { it == kind }.keys.sorted()
-        val icon = if (kind == "month") R.drawable.ic_calendar else R.drawable.ic_list
-        if (ids.isEmpty()) widgets.addView(settingRow("添加" + label + "组件",icon,green) { pinCalendarWidget(kind == "month") })
+        val icon = when(kind) { "month" -> R.drawable.ic_calendar; "focus" -> R.drawable.ic_widgets; else -> R.drawable.ic_list }
+        if (ids.isEmpty()) widgets.addView(settingRow("添加" + label + "组件",icon,green) { pinCalendarWidget(kind) })
         for ((index,id) in ids.withIndex()) {
             val title = label + "组件外观" + if (ids.size > 1) " · " + (index + 1) else ""
-            widgets.addView(settingRow(title,icon,green,summary(Backdrops.read(this,id))) { changeBackground(id) })
+            val mode = if (kind == "focus") focusModes[Widgets.viewMode(this,id,kind)] + " · " else ""
+            widgets.addView(settingRow(title,icon,green,mode + summary(Backdrops.read(this,id))) { changeBackground(id) })
         }
     }
     return body

@@ -15,6 +15,8 @@ import (
 )
 
 type management struct {
+	BaseVersion        int64  `json:"baseVersion,omitempty"`
+	Text               string `json:"text,omitempty"`
 	Password           string `json:"password,omitempty"`
 	salt, passwordHash []byte
 	DisplayName        *string                   `json:"displayName,omitempty"`
@@ -40,6 +42,9 @@ type management struct {
 	Token              string                    `json:"token,omitempty"`
 	InviteID           string                    `json:"inviteId,omitempty"`
 	Enabled            bool                      `json:"enabled,omitempty"`
+	Time               string                    `json:"time,omitempty"`
+	TimeZone           string                    `json:"timeZone,omitempty"`
+	Retention          int                       `json:"retention,omitempty"`
 	Records            []calendar.PublishedEvent `json:"records,omitempty"`
 }
 
@@ -52,11 +57,17 @@ func validName(s string) bool {
 func (a *App) manage(tx *sql.Tx, u viewer, m management) (any, error) {
 	// Re-evaluate rights before returning any cached management response.
 	switch m.Op {
+	case "memory.detail":
+		return readPreferences(tx, u.ID)
+	case "memory.update":
 	case "profile.detail":
 		return loadProfile(tx, u, true)
 	case "profile.update":
 	case "instance.detail":
 		return a.instanceDetail(tx)
+	case "instance.backupSchedule":
+		return readBackupSchedule(tx.QueryRow(backupScheduleSQL))
+	case "instance.backupScheduleSave":
 	case "instance.backups":
 		entries, err := consoleRows(tx, "SELECT file,at,bytes FROM console_backups ORDER BY at DESC,file LIMIT 26 OFFSET ?", m.Offset)
 		if err != nil {
@@ -111,7 +122,9 @@ func (a *App) manage(tx *sql.Tx, u viewer, m management) (any, error) {
 		if retired {
 			return nil, problem{409, "这本日历已删除"}
 		}
-	case "calendar.delete":
+	case "calendar.trash":
+		return calendarTrash(tx, u.ID, m.Offset)
+	case "calendar.restore", "calendar.delete":
 		// An actor may replay their own deletion receipt after the calendar is gone.
 		// Check live ownership in doManage for every new deletion.
 	case "calendar.create":
@@ -261,6 +274,9 @@ func userID(tx *sql.Tx, name string) (string, error) {
 	return target, e
 }
 func (a *App) doManage(tx *sql.Tx, u viewer, m management) (any, error) {
+	if m.Op == "memory.update" {
+		return setPreferences(tx, u.ID, m)
+	}
 	if m.Op == "profile.update" {
 		return saveProfile(tx, u, m)
 	}
@@ -370,6 +386,8 @@ func (a *App) doManage(tx *sql.Tx, u viewer, m management) (any, error) {
 		} else {
 			_, e = tx.Exec("INSERT INTO members VALUES(?,?,?) ON CONFLICT(team,user_id) DO UPDATE SET role=excluded.role", m.Target, target, m.Role)
 		}
+	case "calendar.restore":
+		return restoreCalendar(tx, u.ID, m)
 	case "calendar.delete":
 		return deleteCalendar(tx, u.ID, m.Target)
 	case "calendar.create", "calendar.update":

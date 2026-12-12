@@ -57,6 +57,8 @@ type CheckItem struct {
 	Done bool   `json:"done"`
 }
 type Event struct {
+	Shift           *Shift      `json:"shift,omitempty"`
+	ShiftVersion    int         `json:"shiftVersion,omitempty"`
 	DetailsVersion  int         `json:"detailsVersion,omitempty"`
 	Location        string      `json:"location,omitempty"`
 	URL             string      `json:"url,omitempty"`
@@ -89,6 +91,7 @@ type Window struct {
 	Zone          string `json:"zone"`
 }
 type Occurrence struct {
+	Shift           *Shift   `json:"shift,omitempty"`
 	Pinned          bool     `json:"pinned,omitempty"`
 	LabelID         string   `json:"labelId,omitempty"`
 	Countdown       bool     `json:"countdown,omitempty"`
@@ -191,6 +194,19 @@ func (s Span) bounds() (bounds, error) {
 
 // normalize runs after wire validation and before storing or comparing content.
 func (e *Event) normalize() error {
+	if e.Shift != nil {
+		if !singleDay(e.Span) {
+			return fmt.Errorf("shift must use a single all-day date")
+		}
+		if _, err := e.Shift.Minutes(e.Span.Start); err != nil {
+			return err
+		}
+		for _, ex := range e.Exceptions {
+			if ex.Move != nil && !singleDay(*ex.Move) {
+				return fmt.Errorf("shift exception must be a single date")
+			}
+		}
+	}
 	if strings.TrimSpace(e.Title) == "" {
 		return fmt.Errorf("event title is blank")
 	}
@@ -259,6 +275,9 @@ func (e *Event) normalize() error {
 // Clients written against the original event shape send complete core records.
 // Keep extensions across such writes until an editor knowingly replaces them.
 func (e *Event) preserveLegacyDetails(old Event) {
+	if e.Shift == nil && e.ShiftVersion == 0 && singleDay(e.Span) {
+		e.Shift, e.ShiftVersion = old.Shift, old.ShiftVersion
+	}
 	// A client can preserve unknown top-level fields yet rebuild its repeat
 	// object from the original three fields. Only an explicit zero clears the
 	// monthly weekday choice; removing the repeat or changing frequency still works.

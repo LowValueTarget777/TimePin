@@ -93,7 +93,10 @@ class PlannerScanUiTest : InstrumentationTestCase() {
             tap("选择图片")
             tap("修改「录入早班」的日期和时间")
             fill("开始日期","2026-12-09");fill("结束日期","2026-12-09");tap("应用")
-            tap("选择「忽略晚班」");tap("导入勾选日程")
+            tap("选择「忽略晚班」");tap("预览勾选日程")
+            node("核对导入变更")
+            assertTrue(db.rows().live(b.id).isEmpty())
+            tap("确认导入")
             repeat(100) { if(db.rows().live(b.id).isEmpty()) Thread.sleep(50) }
             val event=JSONObject(db.rows().live(b.id).single().json).getJSONObject("event")
             assertEquals("录入早班",event.getString("title"))

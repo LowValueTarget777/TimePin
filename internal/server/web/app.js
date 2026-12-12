@@ -39,6 +39,7 @@ import { activity, manageLabels, memoList, notificationSettings, searchEvents } 
 import { countdownText, markVisibleConflicts } from "./event-collaboration.js";
 import { shareAvailability, timeline } from "./planner-view.js";
 import { scanEvents } from "./scan.js";
+import { shiftLabel } from "./shift.js";
 import { browserReminders } from "./reminders.js";
 import { openChat } from "./automation.js";
 import {
@@ -90,7 +91,7 @@ const clock = new Intl.DateTimeFormat("zh-CN", {
 });
 function labelTime(i) {
   return i.span.kind === "date"
-    ? "全天"
+    ? shiftLabel(i.shift)
     : clock.format(new Date(i.span.start)) +
         " – " +
         clock.format(new Date(i.span.end));
@@ -477,6 +478,10 @@ for (const name of ["month", "list", "day", "three", "week"])
     if (previous !== timedDays()) return loadEvents();
     renderCalendar();
   });
+import { recovery } from "./recovery.js";
+const showRules = async () => (await import("./rules.js")).ruleCenter(state);
+const openExchange = async () =>
+  (await import("./exchange.js")).exchange(state, refresh, timedDays() ? selected : month, display);
 function plannerTools() {
   const body = modal("日历工具"),
     list = el("div", undefined, "preference-rows planner-menu");
@@ -487,7 +492,21 @@ function plannerTools() {
       "按关键词、标签或参与人搜索",
       () => searchEvents(state, edit),
     ],
+    ["history", "回收站", "恢复 30 天内删除的日历和日程", () => recovery(state, refresh)],
+    [
+      "calendar",
+      "班表与工时",
+      "点选日期、循环排班、维护模板与统计工时",
+      async () => (await import("./roster.js")).roster(state, refresh, selected, holidayDates),
+    ],
     ["history", "最新动态", "查看共享成员最近的修改", () => activity(state)],
+    ["sync", "自动化中心", "订阅改班通知、定时摘要与工时周报", showRules],
+    [
+      "people",
+      "成员协作",
+      "查共同空闲、发起日期投票与申请换班",
+      async () => (await import("./collaboration.js")).collaboration(state, refresh, selected),
+    ],
     [
       "memo",
       "共享备忘",
@@ -519,6 +538,7 @@ function plannerTools() {
       "圈选日期并生成图片",
       () => shareAvailability(selected, state.sundayFirst),
     ],
+    ["upload", "导入、导出与订阅", "月历打印、PNG、CSV、ICS 和 CalDAV", openExchange],
   ];
   for (const [symbol, title, subtitle, open] of tools)
     list.append(card(symbol, title, subtitle, open));
@@ -634,6 +654,7 @@ function renderSettings() {
       card("history", "日程提醒", "参与筛选、每日摘要与浏览器通知", () =>
         notificationSettings(state),
       ),
+      card("sync", "自动化中心", "按日历配置通知规则，查看投递记录", showRules),
       card(
         "people",
         "日历与团组",
@@ -644,15 +665,19 @@ function renderSettings() {
             (k, i) => settings(k, i, state, refresh),
             () => newCalendar(state, refresh),
             () => newTeam(refresh),
+            () => recovery(state, refresh),
           ),
       ),
     ],
     [
       "助手与导入",
       sourceCard,
+      card("memo", "偏好记忆", "手动填写或清空助手在日历对话中使用的偏好",
+        async () => (await import("./chat-personal.js")).memorySettings(state.user)),
       card("sync", "批量导入", "预览并导入 JSON 日程", () =>
         importEvents(state, refresh),
       ),
+      card("upload", "导入、导出与订阅", "月历打印、PNG、CSV、ICS 和 CalDAV", openExchange),
     ],
     [
       "应用信息",

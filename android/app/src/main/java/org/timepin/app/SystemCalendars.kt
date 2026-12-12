@@ -155,6 +155,7 @@ internal object SystemCalendars {
         val seen = mutableSetOf<String>()
         db.atomic {
             val target = automaticTarget ?: source.localId
+            require(db.rows().archived(target) == null) { "这本系统日历仍在本机回收站中，请先恢复再导入" }
             val displayName = if (target == source.localId) source.name.take(80) else source.name.take(76) + "（本机）"
             val book = db.rows().book(target) ?: Book(target, displayName, source.color).also {
                 db.rows().save(it)

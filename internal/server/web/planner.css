@@ -1,5 +1,195 @@
+.version-summary {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: .92rem;
+  margin: .45rem 0;
+}
+.recovery-list .block { overflow-wrap: anywhere; }
+.recovery-list .row { justify-content: space-between; }
+.recovery-list details { color: var(--muted); margin-block: .6rem; }
+.recovery-list summary { cursor: pointer; }
 .public #planner-tools {
   display: none;
+}
+.exchange-panel {
+  margin-top: 10px;
+  overflow-wrap: anywhere;
+}
+.exchange-panel :is(section,form,label,.planner-entry,div,canvas) {
+  min-width: 0;
+}
+.exchange-panel .row { flex-wrap: wrap; }
+.month-sheet {
+  display: block;
+  width: 100%;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+}
+@page timepin-month { size: A4 landscape; margin: 9mm; }
+@media print {
+  body:has(dialog[open] .month-sheet) {
+    page: timepin-month;
+    background: white !important;
+    margin: 0; padding: 0; min-height: 0;
+  }
+  body:has(dialog[open] .month-sheet) > :not(dialog),
+  dialog:has(.month-sheet)::backdrop,
+  dialog:has(.month-sheet) :not(.month-sheet):not(:has(.month-sheet)) {
+    display: none !important;
+  }
+  dialog[open]:has(.month-sheet),
+  dialog[open] :has(.month-sheet),
+  .month-sheet {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    max-height: none !important; max-width: none !important;
+    margin: 0 !important; padding: 0 !important;
+    border: 0 !important; border-radius: 0 !important;
+    box-shadow: none !important;
+    animation: none !important;
+  }
+  /* Leave space for printer rounding inside the 279 × 192 mm area. */
+  .exchange-panel .month-sheet {
+    width: 97% !important;
+    margin: auto !important;
+  }
+}
+.collaboration {
+  display: grid;
+  gap: 10px;
+  margin-block: 10px;
+  overflow-wrap: anywhere;
+}
+.collaboration .row {
+  flex-wrap: wrap;
+}
+.collaboration > .row:first-child {
+  justify-content: space-between;
+}
+.collaboration :is(form, label, .pair > *, .planner-entry, .event-details),
+.member-picker,
+.member-picks {
+  min-width: 0;
+}
+.collaboration .event-details summary {
+  border-block: 1px solid var(--line);
+}
+.collaboration .event-details[open] summary {
+  margin-bottom: 12px;
+}
+.member-picker > .row button {
+  padding: 3px 0;
+  background: transparent;
+  border: 0;
+}
+.member-picks {
+  display: grid;
+  gap: 4px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  padding: 8px;
+  margin: 6px 0;
+  max-height: 245px;
+  overflow: auto;
+}
+.member-picks legend {
+  color: var(--muted);
+  font-size: 13px;
+}
+.member-picks > label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.member-picks > label:has(:checked) {
+  background: var(--wash);
+}
+.member-picks small {
+  margin-left: auto;
+}
+.free-slots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.free-slots span {
+  color: var(--green);
+  background: var(--wash);
+  border-radius: 24px;
+  padding: 6px 12px;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 440px) {
+  .collaboration .pair { grid-template-columns: minmax(0, 1fr); }
+  .roster-tabs button { padding-inline: 4px; }
+}
+.rule-toolbar {
+  display: flex;
+  gap: 4px;
+  margin: 14px 0;
+}
+.rule-toolbar button {
+  padding: 6px 9px;
+  border-color: transparent;
+  background: transparent;
+}
+.rule-toolbar [aria-pressed="true"] {
+  background: var(--wash);
+  border-color: var(--line);
+  color: var(--green);
+  font-weight: 650;
+}
+.rule-toolbar button:last-child {
+  margin-left: auto;
+}
+.rules-view {
+  display: grid;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.rules-view > *,
+.rules-view form > *,
+.rules-view .pair > * {
+  min-width: 0;
+}
+.rules-view .row {
+  flex-wrap: wrap;
+}
+.rules-view .rule-badge {
+  font-size: 12px;
+  margin-left: auto;
+  padding: 2px 8px;
+  background: var(--sand);
+  border-radius: 20px;
+}
+.rule-badge[data-status="sent"] {
+  color: var(--green);
+  background: var(--wash);
+}
+.rule-badge[data-status="failed"] {
+  color: #b54d42;
+}
+.rule-card .row:last-child {
+  margin-top: 6px;
+}
+.rule-card button {
+  padding: 5px 13px;
+}
+.rule-proposal {
+  margin-block: 8px;
+  font-size: 14px;
+  white-space: pre-wrap;
+  unicode-bidi: plaintext;
+}
+@media (max-width: 440px) {
+  .rules-view .pair { grid-template-columns: minmax(0,1fr); }
+  .rule-toolbar button { padding-inline: 5px; }
 }
 #planner-tools {
   display: inline-grid;
@@ -108,6 +298,101 @@
 }
 .scan-results {
   margin-top: 12px;
+}
+.roster-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  margin-block: 12px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--sand);
+}
+.roster-tabs button {
+  background: transparent;
+  border: none;
+}
+.roster-tabs [aria-pressed="true"] {
+  background: var(--surface, white);
+  color: var(--green);
+  font-weight: 650;
+  box-shadow: 0 1px 4px #172f2420;
+}
+.roster-body,
+.roster-review {
+  display: grid;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.roster-body > *,
+.roster-body .pair > *,
+.roster-body .fields > *,
+.roster-body form > *,
+.roster-stats > *,
+.roster-review > * {
+  min-width: 0;
+}
+.roster-body label {
+  display: grid;
+  font-size: 14px;
+  gap: 4px;
+}
+.roster-body .row {
+  flex-wrap: wrap;
+}
+.roster-body .planner-picker {
+  margin: 0;
+}
+.roster-grid button {
+  min-width: 0;
+  line-height: 1.2;
+}
+.roster-grid small {
+  display: block;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-top: 3px;
+}
+.roster-grid [aria-pressed="true"] {
+  box-shadow: inset 0 -4px var(--shift);
+  background: color-mix(in srgb, var(--shift) 18%, var(--surface,white));
+  color: var(--ink);
+}
+.shift-chip {
+  border-radius: 30px;
+}
+.shift-chip::before {
+  content: "";
+  display: inline-block;
+  background: var(--shift);
+  margin-right: 6px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+.shift-chip[aria-pressed="true"] {
+  border-color: var(--green);
+  color: var(--green);
+  box-shadow: inset 0 0 0 1px var(--green);
+}
+.roster-diffs {
+  max-height: 36vh;
+  overflow: auto;
+  margin-block: 0;
+}
+.roster-stats {
+  margin-top: 12px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.roster-stats > :last-child {
+  grid-column: 1/-1;
+}
+@media (max-width: 420px) {
+  .roster-body .pair { grid-template-columns: minmax(0, 1fr); }
 }
 .scan-drafts {
   display: grid;

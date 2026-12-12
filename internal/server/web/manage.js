@@ -240,7 +240,7 @@ export async function settings(kind, item, state, refresh) {
     if (owns) {
       const remove = action("删除日历", () => {
         const section = modal("删除日历");
-        const warning = el("p", "「" + item.name + "」和其中的全部日程将永久删除。所有成员会失去访问权限，邀请和只读链接也会失效。");
+        const warning = el("p", "「" + item.name + "」和其中的全部日程将移入回收站，30 天内可恢复。所有成员会失去访问权限，邀请和只读链接也会失效。");
         const cancel = action("取消", () => settings(kind, item, state, refresh));
         const confirm = action("确认删除日历", async () => {
           await manage("calendar.delete", { target });

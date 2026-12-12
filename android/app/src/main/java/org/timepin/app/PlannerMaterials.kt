@@ -173,6 +173,11 @@ internal fun PlannerScreen.thread(book:Book,event:String) = with(app) {
             }
         }
         box.addView(message)
+        box.addView(button("@ 成员") {
+            pickMember(book) { _, name ->
+                message.text.insert(message.selectionStart.coerceAtLeast(0), "@$name ")
+            }
+        })
         box.addView(button("发送评论") {
             val text=message.text.toString().trim()
             if(text.isNotEmpty()) call(book,"thread.post",obj("eventId" to event,"text" to text),true) {

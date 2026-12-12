@@ -88,3 +88,6 @@ id/widget_day_note = 0x7f030028
 layout/widget_day_note = 0x7f04000e
 layout/widget_week_today = 0x7f04000f
 style/WidgetDateHeader = 0x7f060011
+# since versionCode 41
+layout/widget_focus_initial = 0x7f040010
+xml/focus_widget = 0x7f070002

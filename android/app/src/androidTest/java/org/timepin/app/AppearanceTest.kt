@@ -30,6 +30,32 @@ class AppearanceTest : InstrumentationTestCase() {
     private val db
         get() = Store.get(ctx)
 
+    // Other instrumentation cases log in and publish every standalone calendar.
+    // Use the same IDs as the app and retire only this case's own offline fixtures.
+    private val temporaryBooks = mutableSetOf<String>()
+
+    private fun temporaryBook(name: String, color: String) =
+        Book("mobile-" + uid(), name, color).also { temporaryBooks.add(it.id) }
+
+    override fun tearDown() {
+        try {
+            if (temporaryBooks.isNotEmpty()) {
+                instrumentation.waitForIdleSync()
+                db.atomic {
+                    for (id in temporaryBooks) {
+                        if (db.rows().book(id)?.origin != "") continue
+                        db.rows().clearEvents(id)
+                        db.rows().clearHistory(id)
+                        db.rows().clearReceipts(id)
+                        db.rows().removeBook(id)
+                    }
+                }
+            }
+        } finally {
+            super.tearDown()
+        }
+    }
+
     private fun <T> ui(block: () -> T): T {
         val result = AtomicReference<Result<T>>()
         instrumentation.runOnMainSync { result.set(runCatching(block)) }
@@ -79,15 +105,12 @@ class AppearanceTest : InstrumentationTestCase() {
 
     private fun sample(): Book {
         check(ctx.packageName.endsWith(".qa"))
-        val b = Book("mobile-visual-sample", "工作班表", "#248365")
+        val b = temporaryBook("工作班表", "#248365")
         db.rows().save(b)
         val today = LocalDate.now()
         val first = today.withDayOfMonth(1)
         val marker = "visual-sample-$today"
-        if (db.rows().receipt(b.id, b.user, marker) != null) return b
         db.atomic {
-            db.rows().clearEvents(b.id)
-            db.rows().clearReceipts(b.id)
             for (i in 0 until first.lengthOfMonth() + 7) {
                 val date = first.plusDays(i.toLong())
                 val kind = Math.floorMod((date.toEpochDay() - today.toEpochDay()).toInt(), 5)
@@ -213,8 +236,8 @@ class AppearanceTest : InstrumentationTestCase() {
 
     fun testAssistantCalendarSelection() {
         check(ctx.packageName.endsWith(".qa"))
-        val one=Book("qa-selector-a","选择验收甲","#227755")
-        val two=Book("qa-selector-b","选择验收乙","#557799")
+        val one = temporaryBook("选择验收甲", "#227755")
+        val two = temporaryBook("选择验收乙", "#557799")
         db.rows().save(one)
         db.rows().save(two)
         val a=launch("-a android.intent.action.MAIN")
@@ -233,7 +256,7 @@ class AppearanceTest : InstrumentationTestCase() {
 
     fun testNewEventDefaultsToAllDay() {
         check(ctx.packageName.endsWith(".qa"))
-        val book = Book("qa-editor-" + uid(), "全天验收", "#338866")
+        val book = temporaryBook("全天验收", "#338866")
         val day = LocalDate.of(2040, 12, 31)
         db.rows().save(book)
         val activity = launch()
@@ -275,7 +298,7 @@ class AppearanceTest : InstrumentationTestCase() {
 
     fun testEventColorAndZone() {
         check(ctx.packageName.endsWith(".qa"))
-        val book = Book("qa-editor", "编辑验收", "#338866")
+        val book = temporaryBook("编辑验收", "#338866")
         val id = uid()
         db.rows().save(book)
         requireOk(Commands(db).run(book, obj("v" to 1, "op" to "event.create", "eventId" to id,
@@ -435,7 +458,7 @@ class AppearanceTest : InstrumentationTestCase() {
 
     fun testDateSelectionAndNavigation() {
         check(ctx.packageName.endsWith(".qa"))
-        val book = Book("mobile-interaction", "交互验收", "#248365")
+        val book = temporaryBook("交互验收", "#248365")
         db.rows().save(book)
         val empty = LocalDate.of(2033, 4, 6)
         val occupied = empty.plusDays(1)
@@ -478,7 +501,13 @@ class AppearanceTest : InstrumentationTestCase() {
         }
         fun close(label: String) {
             assertTrue(dialogItem(label).performAction(AccessibilityNodeInfo.ACTION_CLICK))
-            waitFor("弹窗没有关闭") { a.hasWindowFocus() }
+            // The editor can release focus while the IME still covers the next
+            // tap target on compact screens. Wait for the closing animation.
+            waitFor("弹窗或输入法没有关闭") {
+                a.hasWindowFocus() && (android.os.Build.VERSION.SDK_INT < 30 ||
+                    a.root.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) == false)
+            }
+            instrumentation.uiAutomation.waitForIdle(300, 4000)
         }
         // Deliver screen coordinates through Android's normal hit testing (including the gaps between chips).
         fun touch(view: View, topEdge: Boolean = false, swipeLeft: Boolean = false) {
@@ -493,7 +522,13 @@ class AppearanceTest : InstrumentationTestCase() {
             val start = android.os.SystemClock.uptimeMillis()
             fun send(action: Int, px: Float) {
                 val event = android.view.MotionEvent.obtain(start, android.os.SystemClock.uptimeMillis(), action, px, y, 0)
-                try { instrumentation.sendPointerSync(event) } finally { event.recycle() }
+                // Transparent themes also deliver touch to the system wallpaper.
+                // Send a normal touchscreen event only while our activity owns focus.
+                try {
+                    assertTrue(ui { a.hasWindowFocus() })
+                    event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                    assertTrue(instrumentation.uiAutomation.injectInputEvent(event, true))
+                } finally { event.recycle() }
             }
             send(android.view.MotionEvent.ACTION_DOWN, x)
             val end = if (swipeLeft) x - a.dp(125) else x
@@ -592,6 +627,7 @@ class AppearanceTest : InstrumentationTestCase() {
     }
 
     fun testMonthOptionsInAppAndWidget() {
+        db.rows().save(temporaryBook("农历验收", "#248365"))
         val old = MonthOptions.read(ctx)
         val options = MonthOptions("monday", false, true, "CN", 18)
         val host = ui { AppWidgetHost(ctx, 609) }
@@ -908,6 +944,7 @@ class AppearanceTest : InstrumentationTestCase() {
     }
 
     fun testLunarDisplaySelection() {
+        db.rows().save(temporaryBook("农历验收", "#248365"))
         val original = MonthOptions.read(ctx)
         val a = launch()
         try {

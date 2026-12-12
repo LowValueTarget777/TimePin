@@ -33,7 +33,7 @@ class BackdropActivity : Activity() {
     private var eventBackground = true
     private var viewMode = ""
     private var viewDate: java.time.LocalDate? = null
-    private val monthWidget by lazy { Widgets.installed(this)[widget] == "month" }
+    private val kind by lazy { Widgets.installed(this)[widget] ?: "agenda" }
     private lateinit var content: LinearLayout
     private lateinit var applyButton: Button
     private val glassMode by lazy { calendarMode() in setOf("frost","glass") }
@@ -58,7 +58,7 @@ class BackdropActivity : Activity() {
             color = state?.getString("color") ?: it.color) }
         if (widget != 0) {
             eventBackground = state?.getBoolean("eventBackground") ?: Backdrops.eventBackground(this, widget)
-            viewMode = state?.getString("viewMode") ?: Widgets.viewMode(this,widget,monthWidget)
+            viewMode = state?.getString("viewMode") ?: Widgets.viewMode(this,widget,kind)
             viewDate = state?.getString("viewDate")?.let(java.time.LocalDate::parse)
         }
         file = File(cacheDir, state?.getString("draft") ?: "frost-${UUID.randomUUID()}.jpg")
@@ -91,7 +91,11 @@ class BackdropActivity : Activity() {
         }
         val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         top.addView(calendarBack("返回") { finish() },dp(48),dp(48))
-        val heading = if (widget == 0) "雾光背景" else if (Widgets.installed(this)[widget] == "month") "月历组件外观" else "近期日程组件外观"
+        val heading = if (widget == 0) "雾光背景" else when (kind) {
+            "month" -> "月历组件外观"
+            "focus" -> "日程卡片"
+            else -> "近期日程组件外观"
+        }
         top.addView(label(heading,20).apply { setTypeface(typeface,Typeface.BOLD); setPadding(dp(12),0,0,0) })
         body.addView(top)
         content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -124,15 +128,23 @@ class BackdropActivity : Activity() {
         }
         content.addView(sample,LinearLayout.LayoutParams(-1,dp(96)).apply { setMargins(0,dp(10),0,dp(12)) })
         if (widget != 0) {
-            val values = if (monthWidget) listOf("month","week") else listOf("agenda","day")
-            val titles = if (monthWidget) arrayOf("整月","一周") else arrayOf("近七天","指定日期")
+            val modes = Widgets.modes(kind)
+            val values = modes.keys.toList()
+            val titles = modes.values.toTypedArray()
             val selected = values.indexOf(viewMode)
-            content.addView(calendarButton("显示范围 · " + titles[selected]) {
-                calendarDialog().setTitle("组件显示范围").setSingleChoiceItems(titles, selected) { dialog, index ->
+            val range = if (kind == "focus") "显示内容" else "显示范围"
+            content.addView(calendarButton("$range · " + titles[selected]) {
+                calendarDialog().setTitle("组件$range").setSingleChoiceItems(titles, selected) { dialog, index ->
                     viewMode = values[index]; dialog.dismiss(); draw()
                 }.setNegativeButton("取消",null).show()
             })
-            if (viewMode == values.last()) {
+            if (kind == "focus") content.addView(label(when (viewMode) {
+                "hours" -> "合计所选日历整月的计划工时，自动扣除班次休息时间。"
+                "quick" -> "点日历名称直接打开今天的新增日程页面，仅列出可写日历。"
+                "countdown" -> "日程开启「显示距离事件的天数」后会出现在卡片中。"
+                else -> "显示今天的工作班次和休息日，可在「排班与工时」中安排。"
+            },13).apply { setPadding(dp(8),0,dp(8),dp(12)) })
+            if (viewMode == "week" || viewMode == "day") {
                 val anchor = viewDate ?: Widgets.anchorDay(this,widget,java.time.LocalDate.now())
                 content.addView(calendarButton("选择日期 · $anchor") {
                     calendarDateDialog(this,{ _,year,month,day ->
@@ -302,8 +314,8 @@ class BackdropActivity : Activity() {
                 }
                 DeviceCommands(this).run(if (import) "background.photo" else "background.update",args)
                 if (widget!=0) {
-                    Widgets.setViewMode(this,widget,monthWidget,viewMode,viewDate.takeIf { viewMode in setOf("week","day") })
-                    Widgets.render(this,widget,monthWidget)
+                    Widgets.setViewMode(this,widget,kind,viewMode,viewDate.takeIf { viewMode in setOf("week","day") })
+                    Widgets.render(this,widget,kind)
                 }
             }
             runOnUiThread {

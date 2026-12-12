@@ -105,8 +105,45 @@ data class SystemObservation(val cal: String, val externalId: String, val finger
 @Entity(tableName = "planner_materials", primaryKeys = ["cal", "kind", "id"])
 data class PlannerMaterial(val cal: String, val kind: String, val id: String, val json: String)
 
+// Keep children under their original calendar id. Only local calendars have a Room
+// archive. A removed server replica must never become an offline copy of shared data.
+@Entity(tableName = "book_trash", indices = [Index("deletedAt")])
+data class ArchivedBook(
+    @PrimaryKey val id: String, val name: String, val color: String, val visible: Boolean,
+    val user: String, val revision: String, val deletedAt: Long, val events: Int,
+)
+
+@Entity(tableName = "event_history", indices = [
+    Index("cal", "id", "seq"), Index("cal", "inTrash", "seq"), Index("at")
+])
+data class EventSnapshot(
+    val cal: String, val id: String, val actor: String, val json: String, val at: Long,
+    val inTrash: Boolean, @PrimaryKey(autoGenerate = true) val seq: Long = 0,
+)
+
 @Dao
 interface Rows {
+    @Insert fun archive(book: ArchivedBook)
+    @Query("SELECT * FROM book_trash WHERE id=:id") fun archived(id: String): ArchivedBook?
+    @Query("SELECT * FROM book_trash WHERE deletedAt>:cutoff ORDER BY deletedAt DESC,rowid DESC LIMIT 21 OFFSET :offset")
+    fun deletedBooks(cutoff: Long, offset: Int): List<ArchivedBook>
+    @Query("SELECT id FROM book_trash WHERE deletedAt<=:cutoff") fun expiredBooks(cutoff: Long): List<String>
+    @Query("DELETE FROM book_trash WHERE id=:id") fun removeArchive(id: String)
+    @Query("SELECT count(*) FROM events WHERE cal=:cal AND live=1") fun countLive(cal: String): Int
+    @Query("DELETE FROM receipts WHERE cal=:cal AND fingerprint!='calendar.delete'") fun removeArchivedReceipts(cal: String)
+
+    @Insert fun archive(event: EventSnapshot)
+    @Query("SELECT * FROM event_history WHERE cal=:cal AND id=:id AND seq=:seq AND `at`>:cutoff")
+    fun snapshot(cal: String, id: String, seq: Long, cutoff: Long): EventSnapshot?
+    @Query("SELECT * FROM event_history WHERE cal=:cal AND id=:id AND seq<:before AND `at`>:cutoff ORDER BY seq DESC LIMIT 21")
+    fun history(cal: String, id: String, before: Long, cutoff: Long): List<EventSnapshot>
+    @Query("SELECT * FROM event_history WHERE cal=:cal AND inTrash=1 AND seq<:before AND `at`>:cutoff ORDER BY seq DESC LIMIT 21")
+    fun deletedEvents(cal: String, before: Long, cutoff: Long): List<EventSnapshot>
+    @Query("UPDATE event_history SET inTrash=0 WHERE cal=:cal AND id=:id AND inTrash=1")
+    fun untrash(cal: String, id: String)
+    @Query("DELETE FROM event_history WHERE cal=:cal") fun clearHistory(cal: String)
+    @Query("DELETE FROM event_history WHERE `at`<=:cutoff") fun expireHistory(cutoff: Long)
+
     @Query("SELECT * FROM planner_materials WHERE cal=:cal AND kind=:kind ORDER BY id")
     fun plannerMaterials(cal: String, kind: String): List<PlannerMaterial>
     @Insert(onConflict = OnConflictStrategy.REPLACE) fun save(material: PlannerMaterial)
@@ -142,6 +179,9 @@ interface Rows {
     @Query("SELECT * FROM events WHERE cal=:cal AND live=1 ORDER BY id")
     fun live(cal: String): List<Entry>
 
+    @Query("SELECT COUNT(*) FROM events WHERE cal=:cal AND live=1")
+    fun liveCount(cal: String): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE) fun save(row: Entry)
 
     @Query("DELETE FROM events WHERE cal=:cal") fun clearEvents(cal: String)
@@ -176,7 +216,29 @@ interface Rows {
 
     @Query("SELECT COUNT(*) FROM outbox WHERE cal=:cal") fun queueCount(cal: String): Int
 
-    @Query("SELECT DISTINCT cal FROM outbox WHERE state='pending'") fun pendingBooks(): List<String>
+    // A conflict is a barrier for later edits of the same events, not for the calendar.
+    @Query("""SELECT DISTINCT p.cal FROM outbox p WHERE p.state='pending'
+        AND NOT EXISTS (SELECT 1 FROM refs r JOIN refs earlier
+        ON earlier.cal=r.cal AND earlier.id=r.id AND earlier.seq<r.seq WHERE r.seq=p.seq)""")
+    fun pendingBooks(): List<String>
+
+    @Query("""SELECT p.* FROM outbox p WHERE p.cal=:cal AND p.state='pending'
+        AND NOT EXISTS (SELECT 1 FROM refs r JOIN refs earlier
+        ON earlier.cal=r.cal AND earlier.id=r.id AND earlier.seq<r.seq WHERE r.seq=p.seq)
+        ORDER BY p.seq LIMIT 1""")
+    fun nextUpload(cal: String): Pending?
+
+    @Query("SELECT * FROM outbox WHERE cal=:cal AND seq=:seq")
+    fun queued(cal: String, seq: Long): Pending?
+
+    @Query("SELECT seq FROM outbox WHERE cal=:cal AND state='conflict' ORDER BY seq LIMIT 6")
+    fun conflictSeqs(cal: String): List<Long>
+
+    @Query("SELECT * FROM refs WHERE cal=:cal AND seq>=:seq ORDER BY seq")
+    fun relatedRefs(cal: String, seq: Long): List<PendingRef>
+
+    @Query("UPDATE outbox SET state='needs_review' WHERE seq=:seq AND state='pending'")
+    fun holdDependent(seq: Long)
 
     @Query("SELECT * FROM outbox WHERE cal=:cal ORDER BY seq") fun queue(cal: String): List<Pending>
 
@@ -223,8 +285,10 @@ interface Rows {
             PendingRef::class,
             SystemObservation::class,
             PlannerMaterial::class,
+            ArchivedBook::class,
+            EventSnapshot::class,
         ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class Store : RoomDatabase() {
@@ -232,7 +296,14 @@ abstract class Store : RoomDatabase() {
 
     fun <T> atomic(fn: () -> T): T = runInTransaction(java.util.concurrent.Callable { fn() })
 
+    private var nextPrune = 0L
+
     fun initLocal() = atomic {
+        val now = System.currentTimeMillis() / 1000
+        if (now >= nextPrune) {
+            pruneRecovery(now)
+            nextPrune = now + 3600
+        }
         if (rows().books().isEmpty()) rows().save(Book("mobile-" + uid(), "我的日历", "#278B77"))
     }
 
@@ -347,6 +418,20 @@ abstract class Store : RoomDatabase() {
                 db.execSQL("CREATE TABLE IF NOT EXISTS planner_materials (cal TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL, json TEXT NOT NULL, PRIMARY KEY(cal,kind,id))")
             }
         }
+        val recoveryMigration = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""CREATE TABLE IF NOT EXISTS book_trash (
+                    id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL, visible INTEGER NOT NULL,
+                    user TEXT NOT NULL, revision TEXT NOT NULL, deletedAt INTEGER NOT NULL, events INTEGER NOT NULL)""")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_book_trash_deletedAt ON book_trash (deletedAt)")
+                db.execSQL("""CREATE TABLE IF NOT EXISTS event_history (
+                    cal TEXT NOT NULL, id TEXT NOT NULL, actor TEXT NOT NULL, json TEXT NOT NULL,
+                    `at` INTEGER NOT NULL, inTrash INTEGER NOT NULL, seq INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL)""")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_event_history_cal_id_seq ON event_history (cal,id,seq)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_event_history_cal_inTrash_seq ON event_history (cal,inTrash,seq)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_event_history_at ON event_history (`at`)")
+            }
+        }
 
         fun get(ctx: Context): Store =
             instance
@@ -357,7 +442,7 @@ abstract class Store : RoomDatabase() {
                                 Store::class.java,
                                 "timepin.db",
                             )
-                            .addMigrations(systemImportMigration, replicaMigration, additionMigration, plannerMigration)
+                            .addMigrations(systemImportMigration, replicaMigration, additionMigration, plannerMigration, recoveryMigration)
                             .build()
                             .also { instance = it }
                 }

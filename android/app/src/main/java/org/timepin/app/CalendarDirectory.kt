@@ -17,6 +17,7 @@ internal fun MainActivity.calendarDirectory(): View {
     val body = padded()
     val top = row()
     top.addView(text("共 ${books.size} 本", 13, muted), LinearLayout.LayoutParams(0, -2, 1f))
+    top.addView(button("回收站") { RecoveryScreen(this).open() })
     top.addView(button("＋ 新建日历") { createBookForm() })
     body.addView(top)
     if (books.isEmpty()) {
@@ -134,6 +135,16 @@ private fun MainActivity.bookSheet(book: Book) =
                 }
             box.addView(visible)
         }
+        option("日历文件与订阅", R.drawable.ic_list, next = true) {
+            sheet.dismiss()
+            CalendarFiles(planner).open(book)
+        }
+        if (book.role in setOf("manager", "editor", "contributor") && book.publication.isEmpty()) {
+            option("已删除日程", R.drawable.ic_trash, next = true) {
+                sheet.dismiss()
+                RecoveryScreen(this).events(book)
+            }
+        }
         if (book.role == "manager" && book.publication.isEmpty()) {
             if (book.origin.isNotEmpty()) {
                 option("分享与成员权限", R.drawable.ic_people, next = true) {
@@ -160,8 +171,8 @@ private fun MainActivity.bookSheet(book: Book) =
                 calendarDialog()
                     .setTitle("删除「${book.name}」？")
                     .setMessage(
-                        if (book.origin.isEmpty()) "这本日历及其中的日程将从 TimePin 删除。"
-                        else "服务器上的这本日历及日程将永久删除，成员和只读链接也会失去访问权限。"
+                        if (book.origin.isEmpty()) "这本日历及日程将移入本机回收站，保留 30 天。"
+                        else "日历和日程将移入服务器回收站，保留 30 天。成员将失去访问权限，单独授权、邀请和只读链接会失效。"
                     )
                     .setNegativeButton("取消", null)
                     .setPositiveButton("确认删除") { _, _ ->

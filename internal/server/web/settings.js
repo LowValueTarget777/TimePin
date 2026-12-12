@@ -22,7 +22,7 @@ export function showSettings(groups) {
     body.append(section);
   }
 }
-export function pickCollection(state, open, createCal, createGroup) {
+export function pickCollection(state, open, createCal, createGroup, openTrash) {
   const body = modal("日历与团组");
   const calendars = block("我的日历", action("新建日历", createCal));
   for (const c of state.calendars)
@@ -38,5 +38,5 @@ export function pickCollection(state, open, createCal, createGroup) {
         ? action(g.name, () => open("group", g))
         : el("p", g.name),
     );
-  body.append(calendars, groups);
+  body.append(calendars, groups, block("回收站", action("找回日历与日程", openTrash)));
 }

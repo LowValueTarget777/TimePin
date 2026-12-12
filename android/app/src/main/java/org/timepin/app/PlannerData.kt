@@ -13,8 +13,11 @@ internal fun preservePlannerDetails(incoming: JSONObject, prior: JSONObject?): J
     val inheritOrdinal = rule?.optString("frequency") == "monthly" && !rule.has("weekOrdinal") &&
         oldRule?.optString("frequency") == "monthly" && oldRule.has("weekOrdinal")
     val inheritDetails = !incoming.has("detailsVersion") && eventDetailKeys.none(incoming::has)
-    if (!inheritOrdinal && !inheritDetails) return incoming
+    val inheritShift = (prior.has("shift") || prior.has("shiftVersion")) && !incoming.has("shift") && !incoming.has("shiftVersion") &&
+        Span.read(incoming.getJSONObject("span")).isShiftDay()
+    if (!inheritOrdinal && !inheritDetails && !inheritShift) return incoming
     return incoming.copyJson().also { next ->
+        if (inheritShift) next.put("shift", prior.optJSONObject("shift")).put("shiftVersion", prior.opt("shiftVersion"))
         if (inheritOrdinal) next.getJSONObject("repeat").put("weekOrdinal", oldRule!!.getInt("weekOrdinal"))
         if (inheritDetails) {
             next.put("detailsVersion", prior.opt("detailsVersion"))

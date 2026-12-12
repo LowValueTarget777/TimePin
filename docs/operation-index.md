@@ -20,8 +20,8 @@ CLI 直接接受第三列的命令名。GET 的路径和查询参数放入同一
 | POST | `/ai/account/confirm` | `ai.accountConfirm` | 成员会话 | `userId`, `source`, `command` | 以当前账号确认账号操作 |
 | GET | `/ai/actions` | `ai.actionTools` | 成员会话 | `scope` | 查询账号或设备对话工具 |
 | POST | `/ai/actions` | `ai.actionPlan` | 成员会话 | `scope`, `message`, `context`, `history?` | 使用已授权实例模型生成账号或设备提案 |
-| POST | `/ai/chat` | `aiChat` | 成员会话 | `operationId`, `calendarId?`, `message`, `zone`, `history?`, `calendarIds?` | 按成员授权调用实例模型 |
-| POST | `/ai/confirm` | `aiConfirm` | 成员会话 | `operationId` | 确认已有对话的批量提案 |
+| POST | `/ai/chat` | `aiChat` | 成员会话 | `X-TimePin-User?`, `operationId`, `calendarId?`, `message`, `zone`, `history?`, `calendarIds?`, `confirmWrites?` | 按成员授权调用实例模型 |
+| POST | `/ai/confirm` | `aiConfirm` | 成员会话 | `X-TimePin-User?`, `operationId` | 确认已有对话的批量提案 |
 | POST | `/ai/query` | `ai.scopeQuery` | 成员会话 | `calendarIds`, `window` | 按所选日历分组查询日程，不调用模型 |
 | POST | `/ai/scan` | `ai.scan` | 成员会话 | `calendarId`, `date`, `timeZone`, `image` | 用成员获准使用的实例视觉模型生成图片日程草稿 |
 | GET | `/ai/tools` | `ai.tools` | 成员会话 | `calendarId` | 读取所选日历授权的个人模型工具 |
@@ -54,15 +54,20 @@ CLI 直接接受第三列的命令名。GET 的路径和查询参数放入同一
 | 命令 | 必填输入 | 用途 |
 |---|---|---|
 | `batches` | `calendarId` | 列出日历最近的导入批次，可用 before 游标翻页 |
+| `event.ack` | `calendarId`, `operationId`, `eventId`, `baseVersion` | 本人确认已读日程的指定版本。 |
 | `event.attend` | `calendarId`, `operationId`, `eventId`, `baseVersion`, `joined` | 当前成员加入或退出事件参与人名单。 |
 | `event.copy` | `calendarId`, `operationId`, `eventId`, `baseVersion`, `dates` | 将单次事件复制到最多三十个不连续日期。 |
 | `event.create` | `calendarId`, `operationId`, `eventId`, `event` | 在当前日历中新建事件，创建者来自调用身份。用户只指定日期时默认创建全天事件（span.kind=date，end 为最后一天的次日）；用户指定具体时刻时使用 timed。 |
 | `event.delete` | `calendarId`, `operationId`, `eventId`, `baseVersion` | 按基准版本删除事件并保留带版本的标记。 |
 | `event.get` | `calendarId`, `eventId` | 按稳定编号获取事件和当前版本，包括删除标记。 |
+| `event.history` | `calendarId`, `eventId` | 查看日程 30 天内的历史版本，投稿者仅限本人创建。按 seq 倒序分页。 |
 | `event.query` | `calendarId`, `window` | 展开时间窗口内的日程，可按参与人筛选。 |
+| `event.readers` | `calendarId`, `eventId` | 查看本日历成员对当前日程版本的确认情况。 |
 | `event.replace` | `calendarId`, `operationId`, `eventId`, `baseVersion`, `event` | 按基准版本替换完整的事件内容。 |
+| `event.restore` | `calendarId`, `eventId`, `operationId`, `baseVersion`, `revision` | 将选中的历史版本恢复为新版本。revision 是历史 seq，baseVersion 是当前版本。需要本人确认。 |
 | `event.search` | `calendarId` | 按标题、备注、地点、标签或参与人搜索。省略条件可检索历史日程。 |
 | `event.split` | `calendarId`, `operationId`, `eventId`, `baseVersion`, `on` | 按原发生日期修改或取消本次及以后的重复日程，保留已有例外。 |
+| `event.trash` | `calendarId` | 列出 30 天内可恢复的已删除日程，投稿者仅限本人创建。按 seq 倒序分页。 |
 | `import.commit` | `calendarId`, `operationId`, `batch` | 提交导入并返回批次编号与逐行结果。 |
 | `import.preview` | `calendarId`, `operationId`, `batch` | 预览导入的逐行结果和基准版本。 |
 | `import.undo` | `calendarId`, `operationId`, `batchId` | 在当前权限与版本下撤销一批导入，保护后来的修改。 |
@@ -79,7 +84,9 @@ CLI 直接接受第三列的命令名。GET 的路径和查询参数放入同一
 | `calendar.grant` | `operationId`, `target`, `subjectKind`, `subject`, `role` | 给账号或团组授权，也可移除授权 |
 | `calendar.invite` | `operationId`, `target`, `role` | 创建指定角色的一次性邀请 |
 | `calendar.publish` | `operationId`, `target`, `name`, `color`, `records` | 将本机日历的现存事件发布为本账号的新日历，保留日历编号和事件版本 |
+| `calendar.restore` | `operationId`, `target`, `revision` | 恢复指定删除批次的日历，原来的直接授权、令牌、邀请和链接保持失效。仅本人或团组管理员。 |
 | `calendar.share` | `operationId`, `target`, `enabled` | 开启、轮换或关闭访客链接 |
+| `calendar.trash` | — | 查看本人或所管理团组 30 天内删除的日历。仅成员会话，每页 20 本。 |
 | `calendar.uninvite` | `operationId`, `target`, `inviteId` | 撤销邀请 |
 | `calendar.update` | `operationId`, `target`, `name`, `color` | 更新名称和日历颜色 |
 | `calendar.visible` | `operationId`, `target`, `enabled` | 设置本人显示的日历 |
@@ -94,12 +101,30 @@ CLI 直接接受第三列的命令名。GET 的路径和查询参数放入同一
 | `token.list` | — | 列出本人的自动化令牌 |
 | `token.revoke` | `operationId`, `target` | 撤销本人的令牌 |
 
+### 文件与个人订阅
+
+| 命令 | 必填输入 | 用途 |
+|---|---|---|
+| `ics.export` | `calendarId` | 读取整本日历（不含参与人及私有附件），返回 content 和 count。 |
+| `ics.preview` | `calendarId`, `content`, `timeZone` | 将 ICS 解析为 batch，确认前仍需调用 import.preview。 |
+| `subscription.add` | `calendarId`, `operationId`, `name`, `url`, `timeZone` | 授权服务器周期性导入指定公网 HTTPS 订阅源。网址仅通过成员会话提交。 |
+| `subscription.delete` | `calendarId`, `operationId`, `id`, `baseVersion` | 取消订阅，保留已导入日程。 |
+| `subscription.list` | `calendarId` | 本人订阅的状态，不返回原始网址。 |
+| `subscription.refresh` | `calendarId`, `operationId`, `id`, `baseVersion` | 请求尽快刷新订阅。 |
+
 ### 成员动态、标签、共享备忘与事件讨论
 
 | 命令 | 必填输入 | 用途 |
 |---|---|---|
 | `activity.list` | `calendarId` | 查看本日历最近十四天的成员动态。 |
 | `attachment.get` | `calendarId`, `eventId`, `id` | 按事件和讨论编号下载拥有读取权限的附件。 |
+| `automation.delete` | `calendarId`, `operationId`, `id`, `baseVersion` | 移除本人在当前日历的规则并取消待发送通知。 |
+| `automation.list` | `calendarId` | 查看本人在这本日历上的自动化规则和可选通知目标。仅成员会话。 |
+| `automation.log` | `calendarId` | 查询本人自动化记录，按 seq 倒序分页。仅成员会话。 |
+| `automation.save` | `calendarId`, `operationId`, `id`, `baseVersion`, `name`, `trigger`, `enabled`, `time`, `timeZone`, `keyword`, `participantOnly`, `destination` | 在当前日历创建或修改本人的通知规则。change 聚合改班，tomorrow 明日日程，rest 明日休息，streak 连续上班，weekly 每周摘要。先确认通知范围和目的地。 |
+| `availability.query` | `calendarId`, `memberIds`, `date`, `timeZone` | 查看已授权成员在指定日期和时区的共同空闲。仅返回时段。 |
+| `availability.share` | `calendarId`, `operationId`, `calendarIds`, `baseVersion` | 选择参与忙闲查询的来源日历，空数组撤销。仅本人会话。 |
+| `collab.members` | `calendarId` | 查看本日历当前成员和本人授权的忙闲来源。 |
 | `label.delete` | `calendarId`, `operationId`, `id`, `baseVersion` | 删除没有日程引用的标签。 |
 | `label.list` | `calendarId` | 读取日历的命名颜色标签。 |
 | `label.save` | `calendarId`, `operationId`, `baseVersion`, `name`, `color` | 创建或更新命名颜色标签。 |
@@ -107,6 +132,17 @@ CLI 直接接受第三列的命令名。GET 的路径和查询参数放入同一
 | `memo.list` | `calendarId` | 读取未排期的共享备忘。 |
 | `memo.save` | `calendarId`, `operationId`, `baseVersion`, `title` | 创建或更新共享备忘。 |
 | `memo.schedule` | `calendarId`, `operationId`, `id`, `baseVersion`, `span` | 在一个事务内把未排期备忘转为有日期的事件。 |
+| `poll.close` | `calendarId`, `operationId`, `id`, `baseVersion` | 由本人结束自己发起的投票。 |
+| `poll.create` | `calendarId`, `operationId`, `title`, `dates` | 发起 2 到 16 个候选日期的投票。 |
+| `poll.list` | `calendarId` | 分页查询本日历的投票。 |
+| `poll.vote` | `calendarId`, `operationId`, `id`, `dates` | 用所选日期替换本人选票。空列表撤票。 |
+| `shift.delete` | `calendarId`, `operationId`, `id`, `baseVersion` | 删除班次模板，保留现有排班。 |
+| `shift.list` | `calendarId` | 按建立顺序从新到旧读取本日历的共享班次模板。 |
+| `shift.save` | `calendarId`, `operationId`, `id`, `baseVersion`, `name`, `color`, `shift`, `reminderMinutes` | 编辑或管理角色创建及修订班次模板，创建时 baseVersion 为零。模板修改不影响已排班次。 |
+| `shift.stats` | `calendarId`, `start`, `end` | 按开始日统计工时、超出每日标准的分钟、节假日工时、跨夜和休息。结束日期不含。 |
+| `swap.list` | `calendarId` | 分页查询本人参与的换班申请。 |
+| `swap.request` | `calendarId`, `operationId`, `eventId`, `baseVersion`, `otherEventId`, `otherVersion`, `participantId` | 向指定成员提议交换两条工作班的参与人。两条需分别有本人和对方参与且双方能编辑各自的班次。 |
+| `swap.respond` | `calendarId`, `operationId`, `id`, `decision` | 对方确认或拒绝换班，申请人可撤销。确认时重新验证两条日程。 |
 | `thread.delete` | `calendarId`, `eventId`, `id`, `operationId` | 作者或日历管理者删除指定讨论及附件，立即解除下载并释放配额。 |
 | `thread.list` | `calendarId`, `eventId` | 分页查看事件讨论和附件元数据。 |
 | `thread.post` | `calendarId`, `operationId`, `eventId` | 发布文字、图片或不超过 4 MiB 的文件。 |
@@ -117,6 +153,8 @@ CLI 直接接受第三列的命令名。GET 的路径和查询参数放入同一
 |---|---|---|
 | `display.detail` | — | 读取本人月历显示设置 |
 | `display.update` | `operationId`, `display` | 保存本人月历显示设置，system 表示使用查看设备的地区 |
+| `memory.detail` | — | 仅成员本人读取偏好及版本，默认不启用。 |
+| `memory.update` | `operationId`, `baseVersion`, `enabled`, `text` | 由本人设置助手偏好，关闭时删除文字，返回新版本。 |
 | `notification.detail` | — | 查看当前账号的参与人过滤及每日摘要时间。 |
 | `notification.save` | `operationId`, `participantsOnly`, `digestTime` | 设置当前账号的参与人过滤及每日摘要时间，空时间表示关闭。 |
 | `profile.detail` | — | 获取本人昵称、登录名及已设置的头像 |
@@ -131,6 +169,8 @@ CLI 直接接受第三列的命令名。GET 的路径和查询参数放入同一
 | `instance.accountPassword` | `operationId`, `target`, `password` | 重设成员密码并撤销会话、令牌与恢复码 |
 | `instance.accountRename` | `operationId`, `target`, `name` | 按成员编号修改登录名 |
 | `instance.backupCreate` | `operationId` | 在服务器数据目录创建并校验 SQLite 快照 |
+| `instance.backupSchedule` | — | 查看实例每日备份计划、下次执行时间与上次结果 |
+| `instance.backupScheduleSave` | `operationId`, `enabled`, `time`, `timeZone`, `retention` | 保存实例每日备份计划，保留份数只适用于自动备份 |
 | `instance.backups` | — | 查询后台备份记录，按时间倒序分页 |
 | `instance.calendarCreate` | `operationId`, `subject`, `subjectKind`, `name`, `color` | 为个人账号名或团组编号建日历 |
 | `instance.calendarGrant` | `operationId`, `target`, `subject`, `subjectKind`, `role` | 管理单本日历的直接授权，个人使用账号名，团组使用编号 |
@@ -162,6 +202,8 @@ CLI 直接接受第三列的命令名。GET 的路径和查询参数放入同一
 
 | 命令 | 必填输入 | 用途 |
 |---|---|---|
+| `memory.detail` | — | 本人查看偏好记忆，登录时读取服务器账号，未登录时读取本机。返回 enabled、text、version。不可交给模型调用。 |
+| `memory.update` | `operationId`, `baseVersion`, `enabled`, `text` | 本人明确保存偏好记忆。关闭时传空文本并清除旧内容。成功返回 ok、version。不可交给模型调用。 |
 | `updates.detail` | `versionCode` | 读取当前手机、已登录实例和账号是否跳过指定安卓构建的自动更新提示。返回 versionCode 和 skipped，离线可读。 |
 | `updates.skip` | `versionCode` | 跳过当前账号在本机的指定新构建提示。versionCode 为高于已安装版本的整数构建号，重复操作返回相同结果。手动检查仍可安装。 |
 | `drafts.list` | — | 分页读取当前手机、登录账号与实例的待处理草稿目录，含已撤权日历。每页最多 30 条，next 用作下一页的 after。离线可用。 |
@@ -177,15 +219,17 @@ CLI 直接接受第三列的命令名。GET 的路径和查询参数放入同一
 | `reminders.update` | — | 修改本机日程提醒；muted 是关闭提醒的日历编号列表 |
 | `system.list` | — | 发现安卓系统日历，需用户先授予读取权限 |
 | `system.import` | `sourceId`, `from`, `until` | 复制指定系统日历的日程到本机，起始日期包含，截止日期不包含 |
-| `calendar.delete` | `calendarId`, `operationId` | 删除指定的本机或已连接日历。已连接日历要求实例所有者权限并同时删除共享数据。 |
+| `calendar.delete` | `calendarId`, `operationId` | 将日历移入回收站，30 天内可恢复。服务器日历删除时会撤销共享授权、邀请和只读链接。 |
 | `system.autoImport.detail` | — | 读取本机自动导入开关和系统读取权限 |
 | `system.autoImport.update` | `enabled` | 设置本机自动导入系统日历的开关。系统读取权限由用户在手机上授予。 |
-| `widgets.detail` | — | 列出本机已添加的月历和近期日程组件及选中的日历 |
-| `widgets.update` | `widgetId`, `calendarIds` | 设置组件日历和范围。月历接受 month/week，近期日程接受 agenda/day；周或日可定位日期，选择今天恢复自动换日。 |
-| `sync.detail` | `calendarId` | 读取一本本机日历的同步状态、队首冲突及待提交数量 |
+| `widgets.detail` | — | 列出本机已添加的月历、近期日程和日程卡片组件，以及各自视图和选中的日历 |
+| `widgets.update` | `widgetId`, `calendarIds` | 设置组件日历和视图。月历接受 month/week，近期日程接受 agenda/day，日程卡片 focus 接受 shift 今日班次、hours 本月工时、countdown 倒计时、quick 快速添加。仅周或日可定位日期，选择今天恢复自动换日。 |
+| `sync.detail` | `calendarId` | 读取一本本机日历的上次同步成功时间、失败原因和待提交数量。传 seq 查看单条草稿的冲突和 revision，省略时查看队首和整队版本。 |
 | `sync.run` | `calendarId` | 立即同步指定日历及待提交队列 |
-| `sync.resolve` | `calendarId`, `revision`, `choice`, `operationId` | 处理已核对版本的冲突。remote 放弃该日历队列中的所有草稿并重建；local 仅重试唯一的冲突改班 |
+| `sync.resolve` | `calendarId`, `revision`, `choice`, `operationId` | 按 seq 和对应 revision 处理一条冲突。remote 仅放弃该草稿，local 重试该条改班。务必指定 seq，旧调用省略 seq 时 remote 会放弃整队，local 仅限唯一草稿。 |
 | `calendar.update` | `calendarId`, `operationId`, `name`, `color` | 修改指定日历的名称与默认颜色。已连接日历由实例复核管理权限。 |
 | `calendar.visibility` | `calendarId`, `operationId`, `enabled` | 设置指定日历在本机月视图和日程中的显示状态。 |
+| `calendar.trash` | `scope` | 按来源查看 30 天内可恢复的日历，local 为本机，server 为当前登录账号。每页 20 条，more 为真时 offset 增加 20。 |
+| `calendar.restore` | `scope`, `target`, `revision`, `operationId` | 用 calendar.trash 返回的 id 作为 target，并提供对应 revision，恢复日历和日程。共享授权、邀请和链接需重新设置。 |
 
 运行 `python scripts/build_operation_index.py` 可从当前工作树重新生成本页。事件和导入命令的成功回执见[事件契约](../contract/v1/README.md)。其他 HTTP 请求的字段及回执见[服务契约](../contract/v1/web.md)和[OpenAPI](../contract/v1/openapi.json)。

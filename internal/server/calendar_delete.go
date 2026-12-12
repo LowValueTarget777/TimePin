@@ -17,7 +17,10 @@ func deleteCalendar(tx *sql.Tx, actor, target string) (any, error) {
 	if !owner {
 		return nil, denied
 	}
-	if _, err := tx.Exec("INSERT INTO deleted_calendars(id) VALUES(?)", target); err != nil {
+	if err := archiveCalendar(tx, target); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec("INSERT INTO deleted_calendars(id) VALUES(?) ON CONFLICT(id) DO UPDATE SET confirmed_by=NULL, chat_operation=NULL", target); err != nil {
 		return nil, err
 	}
 	for _, table := range []string{"ai_turns", "api_tokens", "shares", "grants", "hidden_calendars", "receipts", "import_history", "import_batches", "events"} {

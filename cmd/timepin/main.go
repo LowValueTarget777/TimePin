@@ -42,6 +42,9 @@ func main() {
 	if e := app.SetConsoleLAN(os.Getenv("TIMEPIN_CONSOLE_LAN")); e != nil {
 		log.Fatal(e)
 	}
+	if err := app.SetHooks(os.Getenv("TIMEPIN_WEBHOOKS_FILE")); err != nil {
+		log.Fatal(err)
+	}
 	app.APIOnly = os.Getenv("TIMEPIN_API_ONLY") == "1"
 	if *operator != "" {
 		data, err := io.ReadAll(io.LimitReader(os.Stdin, 259))
@@ -85,6 +88,13 @@ func main() {
 		}()
 	}
 	done := make(chan struct{})
+	automationDone := make(chan struct{})
+	go func() { defer close(automationDone); app.RunAutomations(ctx) }()
+	backupsDone := make(chan struct{})
+	go func() {
+		defer close(backupsDone)
+		app.RunScheduledBackups(ctx)
+	}()
 	go func() {
 		<-ctx.Done()
 		end, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -97,4 +107,6 @@ func main() {
 		log.Fatal(e)
 	}
 	<-done
+	<-backupsDone
+	<-automationDone
 }

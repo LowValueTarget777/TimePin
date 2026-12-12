@@ -14,7 +14,7 @@ private fun stateLabel(state: String) = when (state) {
     "forbidden" -> "修改未获授权"
     "signed_out" -> "退出时保留"
     "conflict" -> "版本冲突"
-    "needs_review" -> "副本已重建，请核对"
+    "needs_review" -> "先前版本有变化，请核对"
     else -> "需要核对 · $state"
 }
 
@@ -56,6 +56,15 @@ private fun MainActivity.openDraft(account: Account, seq: Long, onResolved: () -
         if (Account.read(this) != account) return@work
         detailSheet("本机草稿 #" + seq) { box, dialog ->
             box.addView(medium(draft.getString("name") + " · " + stateLabel(draft.getString("state")), 16))
+            val resolution = draft.optJSONObject("resolution")
+            fun showEvent(label: String, event: JSONObject?) {
+                if (event == null) return
+                val span = event.optJSONObject("span")
+                val whenText = if (span == null) "" else "\n" + span.optString("start") + " 至 " + span.optString("end")
+                box.addView(text(label + " · " + event.optString("title") + whenText, 14))
+            }
+            showEvent("本机", resolution?.optJSONObject("localEvent"))
+            showEvent("服务器", resolution?.optJSONObject("remoteEvent"))
             val raw = draft.getString("input")
             val preview = if (raw.codePointCount(0, raw.length) > 1200)
                 raw.substring(0, raw.offsetByCodePoints(0, 1200)) + "\n…（保存文件可查看全文）"
@@ -69,22 +78,27 @@ private fun MainActivity.openDraft(account: Account, seq: Long, onResolved: () -
                 startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json")
                     .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE, "timepin-draft-$seq.json"), DRAFT_DOCUMENT)
             })
-            box.addView(text(preview, 14).apply { setTextIsSelectable(true) })
-            if (draft.has("receiptPreview")) box.addView(text("服务端回执\n" + draft.getString("receiptPreview"), 14, muted))
-            val resolution = draft.optJSONObject("resolution") ?: return@detailSheet
-            fun resolve(choice: String) {
-                val args = obj("calendarId" to draft.getString("calendarId"), "revision" to resolution.getString("revision"),
-                    "choice" to choice, "operationId" to uid())
+            fun resolve(choice: String, revision: String) {
+                val args = obj("calendarId" to draft.getString("calendarId"), "revision" to revision,
+                    "seq" to seq, "choice" to choice, "operationId" to uid())
                 work(Store.net, {
                     require(Account.read(this) == account) { "账号已切换，请重新打开" }
                     DeviceCommands(this).run("sync.resolve", args)
-                }) { dialog.dismiss(); reload(); onResolved(); message("冲突已处理") }
+                }) { dialog.dismiss(); reload(); onResolved(); message("已处理草稿 #$seq") }
             }
-            box.addView(button("采用远端版本") {
-                calendarDialog().setMessage("放弃这本日历全部 " + resolution.getInt("pendingCount") + " 项本机草稿并重建副本？")
-                    .setNegativeButton("取消", null).setPositiveButton("放弃并重建") { _, _ -> resolve("remote") }.show()
-            })
-            if (resolution.getBoolean("canRetryLocal")) box.addView(button("采用我的改班") { resolve("local") })
+            if (resolution != null) {
+                val revision = resolution.getString("revision")
+                box.addView(button("采用远端版本") {
+                    calendarDialog().setMessage("只放弃草稿 #$seq？其他草稿会保留，同一事件的后续修改需要重新核对。")
+                        .setNegativeButton("取消", null).setPositiveButton("放弃这一项") { _, _ -> resolve("remote", revision) }.show()
+                })
+                if (resolution.getBoolean("canRetryLocal")) box.addView(button("采用我的改班") {
+                    calendarDialog().setMessage("将草稿 #$seq 提交到服务器，替换上方的远端版本？")
+                        .setNegativeButton("取消", null).setPositiveButton("提交这一项") { _, _ -> resolve("local", revision) }.show()
+                })
+            }
+            box.addView(text(preview, 14).apply { setTextIsSelectable(true) })
+            if (draft.has("receiptPreview")) box.addView(text("服务端回执\n" + draft.getString("receiptPreview"), 14, muted))
         }
     }
 }

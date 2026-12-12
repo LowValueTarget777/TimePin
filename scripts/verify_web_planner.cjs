@@ -204,6 +204,27 @@ async (tab) => {
       (await dialog.locator(".planner-entry").count()) === 3,
       "关键词和标签搜索",
     );
+    // Long terms use the trigram index. The visible results still need an
+    // exact substring, and the label filter must survive each new search.
+    for (const [text, count] of [
+      ["EXAMPLE.ORG/AGENDA", 3],
+      ["带门禁卡", 3],
+      ["带门禁卡片", 0],
+      ["早班", 3],
+    ]) {
+      await dialog.getByLabel("标题或关键词").fill(text);
+      const query = page.waitForResponse((response) => {
+        const req = response.request();
+        return response.url().endsWith("/workspace") &&
+          req.method() === "POST" && req.postDataJSON().op === "event.search" &&
+          req.postDataJSON().text === text;
+      });
+      await dialog.getByRole("button", { name: "搜索", exact: true }).click();
+      assert((await query).ok(), "搜索失败 " + text);
+      if (count) await dialog.locator(".planner-entry").first().waitFor();
+      else await dialog.getByText("没有符合条件的日程").waitFor();
+      assert((await dialog.locator(".planner-entry").count()) === count, "索引匹配 " + text);
+    }
     await close();
     await tool("最新动态");
     await dialog.locator(".planner-entry").first().waitFor();

@@ -1,3 +1,4 @@
+import { memberPicker } from "./member-picker.js";
 import {
   $,
   action,
@@ -239,6 +240,8 @@ export function appendActions(
       await reopen();
     }),
     action("查看撞期", () => conflicts(state, item, status)),
+    action("已读确认", async () =>
+      (await import("./collaboration.js")).readers(state, book, record, reopen)),
     action("讨论与附件", () => threadView(state, book, record, reopen)),
   );
   if (!event.repeat && book.role !== "reader")
@@ -430,6 +433,7 @@ function threadView(state, book, record, back) {
       await load();
     },
     field("留言", text),
+    memberPicker(state.user, () => [book.id], text, "mention").node,
     field("照片或文件（最多 4 MiB）", file),
   );
   body.append(post);

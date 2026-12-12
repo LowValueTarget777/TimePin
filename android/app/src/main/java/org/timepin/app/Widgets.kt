@@ -41,7 +41,7 @@ object Widgets {
         val now = ZonedDateTime.now()
         rendered.keys.retainAll(installed.keys)
         for ((id, type) in installed) {
-            if (force || rendered[id] != renderSize(c,id,now)) render(c,id,type == "month",now)
+            if (force || rendered[id] != renderSize(c,id,now)) render(c,id,type,now)
         }
     }
     const val PINNED = "org.timepin.WIDGET_PINNED"
@@ -72,7 +72,7 @@ object Widgets {
     fun installed(c: Context): Map<Int, String> {
         val manager = AppWidgetManager.getInstance(c)
         return buildMap {
-            for ((type, name) in listOf(MonthWidget::class.java to "month", AgendaWidget::class.java to "agenda")) {
+            for ((type, name) in listOf(MonthWidget::class.java to "month", AgendaWidget::class.java to "agenda", FocusWidget::class.java to "focus")) {
                 for (id in manager.getAppWidgetIds(ComponentName(c,type))) put(id,name)
             }
         }
@@ -82,12 +82,20 @@ object Widgets {
         prefs(c).edit().putStringSet("books-" + id, ids.toSet()).apply()
     }
 
-    fun viewMode(c: Context, id: Int, month: Boolean): String =
-        prefs(c).getString("view-$id", null)?.takeIf { it == if (month) "week" else "day" }
-            ?: if (month) "month" else "agenda"
+    fun modes(kind: String) = when (kind) {
+        "month" -> linkedMapOf("month" to "整月", "week" to "一周")
+        "agenda" -> linkedMapOf("agenda" to "近七天", "day" to "指定日期")
+        "focus" -> focusModes
+        else -> error("未知组件")
+    }
 
-    fun setViewMode(c: Context, id: Int, month: Boolean, mode: String, date: LocalDate? = null) {
-        require(mode in if (month) setOf("month","week") else setOf("agenda","day")) { "组件不支持此视图" }
+    fun viewMode(c: Context, id: Int, kind: String): String {
+        val options = modes(kind)
+        return prefs(c).getString("view-$id", null)?.takeIf { it in options } ?: options.keys.first()
+    }
+
+    fun setViewMode(c: Context, id: Int, kind: String, mode: String, date: LocalDate? = null) {
+        require(mode in modes(kind)) { "组件不支持此视图" }
         val edit = prefs(c).edit().putString("view-$id", mode)
         if (date != null) {
             require(mode in setOf("week", "day"))
@@ -127,20 +135,21 @@ object Widgets {
 
     fun refresh(c: Context, changed: Set<String>? = null): Set<Int> {
         val refreshed = mutableSetOf<Int>()
-        val mgr = AppWidgetManager.getInstance(c)
-        for (type in listOf(MonthWidget::class.java, AgendaWidget::class.java)) {
-            for (id in mgr.getAppWidgetIds(ComponentName(c, type))) {
-                val choices = selected(c, id)
-                if (changed == null || choices == null || choices.any { it in changed }) {
-                    render(c, id, type == MonthWidget::class.java)
-                    refreshed.add(id)
-                }
+        for ((id,kind) in installed(c)) {
+            val choices = selected(c, id)
+            if (changed == null || choices == null || choices.any { it in changed }) {
+                render(c, id, kind)
+                refreshed.add(id)
             }
         }
         return refreshed
     }
 
-    fun render(c: Context, id: Int, month: Boolean, now: ZonedDateTime = ZonedDateTime.now()) {
+    fun render(c: Context, id: Int, month: Boolean, now: ZonedDateTime = ZonedDateTime.now()) =
+        render(c, id, if (month) "month" else "agenda", now)
+
+    fun render(c: Context, id: Int, kind: String, now: ZonedDateTime = ZonedDateTime.now()) {
+        val month = kind == "month"
         val layoutSize = renderSize(c,id,now)
         val db = Store.get(c)
         db.initLocal()
@@ -149,7 +158,7 @@ object Widgets {
         val mine = books.filter { it.id in choices }
         val today = now.toLocalDate()
         val currentMonth = YearMonth.from(today)
-        val mode = viewMode(c, id, month)
+        val mode = viewMode(c, id, kind)
         val anchor = anchorDay(c,id,today)
         val ym = if (mode == "week") YearMonth.from(anchor) else if (month) displayedMonth(c, id, currentMonth) else currentMonth
         val display = MonthOptions.read(c)
@@ -163,9 +172,10 @@ object Widgets {
         val weeks = if (mode == "week") 1 else (ym.lengthOfMonth() + lead + 6) / 7
         val end = if (month) first.plusWeeks(weeks.toLong()) else first.plusDays(if (mode=="day") 1 else 7)
         val zone = now.zone
-        val slots = db.agenda(mine, first, end, zone)
+        val focus = if (kind == "focus") db.focusContent(mine,mode,today,zone) else null
+        val slots = if (focus == null) db.agenda(mine, first, end, zone) else emptyList()
         val mgr = AppWidgetManager.getInstance(c)
-        fun action(kind: String, day: LocalDate = today, slot: Slot? = null): PendingIntent {
+        fun action(kind: String, day: LocalDate = today, slot: Slot? = null, target: String? = null): PendingIntent {
             val i =
                 when (kind) {
                     "prev",
@@ -180,13 +190,13 @@ object Widgets {
                     .appendPath(id.toString())
                     .appendPath(kind)
                     .appendPath(day.toString())
-                    .appendPath(slot?.id ?: "")
+                    .appendPath(target ?: slot?.id ?: "")
                     .build()
             i.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
                 .putExtra("step", if (kind == "prev") -1 else 1)
                 .putExtra("day", day.toString())
-                .putExtra("new", kind == "add")
-                .putExtra("cal", slot?.cal ?: mine.firstOrNull()?.id)
+                .putExtra("new", kind == "add" || kind == "quick")
+                .putExtra("cal", target ?: slot?.cal ?: mine.firstOrNull()?.id)
             val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             return if (kind in listOf("prev", "next")) PendingIntent.getBroadcast(c, 0, i, flags)
             else PendingIntent.getActivity(c, 0, i, flags)
@@ -236,9 +246,9 @@ object Widgets {
         val preferredInk = if (onColor(paper) == Color.WHITE) 0xfff1f6fc.toInt() else 0xff1d3549.toInt()
         val ink = readableAccent(preferredInk,paper,onColor(paper))
         val muted = readableAccent(blend(ink,paper,.25f),paper,ink)
-        val heading = when(mode) { "week" -> "周历"; "day" -> "当日日程"; "month" -> "${ym.monthValue}月"; else -> "近期日程" }
+        val heading = focusModes[mode] ?: when(mode) { "week" -> "周历"; "day" -> "当日日程"; "month" -> "${ym.monthValue}月"; else -> "近期日程" }
         val subtitle =
-            if (mode == "month") "${ym.year} 年"
+            focus?.subtitle ?: if (mode == "month") "${ym.year} 年"
             else if (mode == "day") first.toString()
             else
                 "${first.monthValue}.${first.dayOfMonth} — ${endDate.monthValue}.${endDate.dayOfMonth}"
@@ -260,8 +270,8 @@ object Widgets {
             v.setOnClickPendingIntent(view, action(act, if (mode in setOf("day","week")) anchor else today))
             if (!system) v.setInt(view, "setColorFilter", ink)
         }
-        v.setViewVisibility(R.id.prev, if (mode=="agenda") View.GONE else View.VISIBLE)
-        v.setViewVisibility(R.id.next, if (mode=="agenda") View.GONE else View.VISIBLE)
+        v.setViewVisibility(R.id.prev, if (mode=="agenda" || focus!=null) View.GONE else View.VISIBLE)
+        v.setViewVisibility(R.id.next, if (mode=="agenda" || focus!=null) View.GONE else View.VISIBLE)
         v.removeAllViews(R.id.items)
         if (!system) {
             v.setInt(R.id.widget_surface,"setBackgroundResource",0)
@@ -283,7 +293,45 @@ object Widgets {
             v.setTextColor(R.id.focus_title,ink)
         }
         v.setContentDescription(R.id.setup,"组件设置")
-        if (month) {
+        if (focus != null) {
+            val compact = height < 150
+            val capacity = ((height - (if (mini) 46 else 77)) / (if (compact) 26 else 41)).coerceIn(1,20)
+            val titleInset = (3 * c.resources.displayMetrics.density).toInt()
+            val lines = focus.lines.ifEmpty { listOf(FocusLine("",focus.empty,"",today)) }
+            for (line in lines.take(capacity)) {
+                val row = RemoteViews(c.packageName, R.layout.widget_line)
+                val showDetail = !compact && line.detail.isNotEmpty()
+                val text = if (compact) line.compact else line.title
+                row.setViewVisibility(R.id.agenda_day, if (line.prefix.isBlank()) View.GONE else View.VISIBLE)
+                row.setViewVisibility(R.id.agenda_time, if (showDetail) View.VISIBLE else View.GONE)
+                row.setViewVisibility(R.id.agenda_color, if (line.color == null || eventBackground) View.GONE else View.VISIBLE)
+                row.setTextViewText(R.id.agenda_day,line.prefix)
+                row.setTextViewText(R.id.line,text)
+                row.setTextViewText(R.id.agenda_time,line.detail)
+                row.setViewPadding(R.id.line,titleInset,0,titleInset,0)
+                if (narrow) row.setTextViewTextSize(R.id.line,TypedValue.COMPLEX_UNIT_SP,12f)
+                if (!system) {
+                    row.setTextColor(R.id.agenda_day,muted)
+                    row.setTextColor(R.id.agenda_time,muted)
+                    row.setTextColor(R.id.line,ink)
+                }
+                if (line.color != null) {
+                    row.setInt(R.id.agenda_color,"setColorFilter",readableAccent(line.color,paper,ink))
+                    row.eventFill(R.id.event_fill,R.id.line,line.color,if (system) c.getColor(R.color.widget_ink) else ink)
+                } else {
+                    row.setInt(R.id.line,"setBackgroundColor",Color.TRANSPARENT)
+                    row.setViewVisibility(R.id.event_fill,View.GONE)
+                }
+                row.setContentDescription(R.id.agenda_row,listOf(line.prefix,line.title,line.detail).filter(String::isNotBlank).joinToString("，"))
+                val command = when {
+                    line.create -> "quick"
+                    mine.isEmpty() || mode == "quick" -> "setup"
+                    else -> "select"
+                }
+                row.setOnClickPendingIntent(R.id.agenda_row,action(command,line.day,target=line.calendar))
+                v.addView(R.id.items,row)
+            }
+        } else if (month) {
             val density = c.resources.displayMetrics
             val holidays = DateNotes.holidays(c, display.region(c))
             val padding = AppWidgetHostView.getDefaultPaddingForWidget(c, ComponentName(c, MonthWidget::class.java), null)
@@ -533,6 +581,11 @@ object Widgets {
 }
 
 open class CalendarWidget : AppWidgetProvider() {
+    private val kind get() = when(this) {
+        is MonthWidget -> "month"
+        is FocusWidget -> "focus"
+        else -> "agenda"
+    }
     override fun onReceive(c: Context, i: Intent) {
         if (i.action == "org.timepin.PAGE") {
             val id = i.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1)
@@ -554,14 +607,14 @@ open class CalendarWidget : AppWidgetProvider() {
             try {
                 for (id in ids) {
                     if (monthStep != 0) {
-                        val mode = Widgets.viewMode(c,id,this is MonthWidget)
+                        val mode = Widgets.viewMode(c,id,kind)
                         when (mode) {
-                            "week", "day" -> Widgets.setViewMode(c,id,this is MonthWidget,mode,
+                            "week", "day" -> Widgets.setViewMode(c,id,kind,mode,
                                 Widgets.anchorDay(c,id,LocalDate.now()).plusDays(monthStep.toLong() * if (mode=="week") 7 else 1))
                             "month" -> Widgets.move(c, id, monthStep)
                         }
                     }
-                    Widgets.render(c, id, this is MonthWidget)
+                    Widgets.render(c, id, kind)
                 }
             } finally {
                 p.finish()
@@ -614,6 +667,7 @@ class WidgetSettings : Activity() {
             val marks =
                 BooleanArray(books.size) { prior?.contains(books[it].id) ?: books[it].visible }
             runOnUiThread {
+                val kind = Widgets.installed(this)[id] ?: run { finish(); return@runOnUiThread }
                 val dialog = calendarDialog()
                     .setTitle("此组件显示的日历")
                     .setMultiChoiceItems(books.map { it.name }.toTypedArray(), marks) { _, i, v ->
@@ -628,11 +682,7 @@ class WidgetSettings : Activity() {
                             books.filterIndexed { i, _ -> marks[i] }.map { it.id }.toSet(),
                         )
                         Store.io.execute {
-                            Widgets.render(
-                                this,
-                                id,
-                                info.provider.className == MonthWidget::class.java.name,
-                            )
+                            Widgets.render(this,id,kind)
                             runOnUiThread {
                                 setResult(
                                     RESULT_OK,
@@ -642,7 +692,7 @@ class WidgetSettings : Activity() {
                             }
                         }
                     }
-                    .apply { setNeutralButton("组件外观", null) }
+                    .apply { setNeutralButton(if (kind=="focus") "模式与外观" else "组件外观", null) }
                     .show()
                 dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
                     startActivity(Intent(this,BackdropActivity::class.java).putExtra("widgetId",id))

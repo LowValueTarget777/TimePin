@@ -15,11 +15,13 @@ import org.json.*
 class MainActivity : Activity() {
     internal var avatarRequest: Bundle? = null
     internal var draftExport: Bundle? = null
+    internal var voiceRequest: Bundle? = null
     internal val planner by lazy { PlannerScreen(this) }
     internal var plannerTarget: Bundle? = null
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == CHAT_VOICE) return receiveChatVoice(resultCode, data)
         planner.onResult(requestCode, resultCode, data)
         if (requestCode == DRAFT_DOCUMENT) {
             val target = draftExport
@@ -162,6 +164,13 @@ class MainActivity : Activity() {
         if (state != null) {
             avatarRequest = state.getBundle("avatarRequest")
             draftExport = state.getBundle("draftExport")
+            voiceRequest = state.getBundle("voiceRequest")
+            voiceRequest?.let {
+                if (it.getString("owner") == chatSession(Account.read(this))) {
+                    chatMode = it.getString("mode", "calendar")
+                    chatBookIds = it.getStringArrayList("books")?.toSet()
+                }
+            }
             plannerTarget = state.getBundle("plannerTarget")
             day = LocalDate.parse(state.getString("day"))
             month = YearMonth.parse(state.getString("month"))
@@ -176,6 +185,7 @@ class MainActivity : Activity() {
     override fun onSaveInstanceState(s: Bundle) {
         s.putBundle("avatarRequest", avatarRequest)
         s.putBundle("draftExport", draftExport)
+        s.putBundle("voiceRequest", voiceRequest)
         s.putBundle("plannerTarget", plannerTarget)
         s.putString("day", day.toString())
         s.putString("month", month.toString())
@@ -276,6 +286,17 @@ class MainActivity : Activity() {
                 val uri = intentToOpen.data
                 if (uri?.scheme == "timepin" && uri.authority == "widget") {
                     dayList?.dismiss()
+                    if (uri.pathSegments.getOrNull(1) == "quick") {
+                        val target = intentToOpen.getStringExtra("cal")
+                        val widget = uri.pathSegments.firstOrNull()?.toIntOrNull()
+                        val book = books.firstOrNull { it.id == target && it.role != "reader" }
+                        if (widget != null && Widgets.installed(this)[widget] == "focus" && book != null &&
+                            Widgets.viewMode(this,widget,"focus") == "quick" &&
+                            (Widgets.selected(this,widget)?.contains(book.id) ?: book.visible))
+                            editEvent(book.id)
+                        else message("请重新选择可写日历")
+                        return@work
+                    }
                     // Older launchers may still hold a widget PendingIntent with an event ID.
                     if (!intentToOpen.getBooleanExtra("new", false)) return@work
                 }
@@ -659,6 +680,8 @@ class MainActivity : Activity() {
     }
 
     val history = JSONArray()
+    internal var chatOwner = ""
+    internal var chatRecovery: Pair<Book, String>? = null
     @Volatile var historyKey = ""
     var conversation = ""
     var draft = ""

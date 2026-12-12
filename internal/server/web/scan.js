@@ -1,23 +1,8 @@
-import {
-  $,
-  action,
-  api,
-  command,
-  el,
-  field,
-  form,
-  input,
-  message,
-  modal,
-  pair,
-  plus,
-  select,
-  uid,
-  zone,
-} from "./ui.js";
+import { api, el, field, form, input, modal, pair, plus, select, zone } from "./ui.js";
 import { choices, modelSummary, personalScan } from "./models.js";
 import { readData } from "./event-collaboration.js";
 import { localStamp, toZoned } from "./event.js";
+import { batchReview, rosterSource } from "./roster-batch.js";
 
 export function scanEvents(state, refresh, date) {
   const books = state.calendars.filter((c) => c.role !== "reader"),
@@ -27,6 +12,11 @@ export function scanEvents(state, refresh, date) {
     return;
   }
   const cal = select(books.map((c) => [c.id, c.name])),
+    mode = select([
+      ["normal", "普通日程 · 同图去重"],
+      ["roster", "班表修订 · 按日期更新"],
+    ]),
+    roster = rosterSource(),
     photo = input("file"),
     reference = input("date", date);
   photo.accept = "image/png,image/jpeg";
@@ -48,6 +38,12 @@ export function scanEvents(state, refresh, date) {
     status.textContent = "";
   };
   photo.onchange = cal.onchange = reference.onchange = reset;
+  roster.label.hidden = true;
+  roster.name.disabled = true;
+  mode.onchange = () => {
+    reset();
+    roster.label.hidden = roster.name.disabled = mode.value !== "roster";
+  };
   body.append(
     form(
       "开始识别",
@@ -62,7 +58,12 @@ export function scanEvents(state, refresh, date) {
           !file.size
         )
           throw Error("请选择 3 MiB 以内的 JPEG 或 PNG 图片");
-        const image = await readData(file);
+        const revising = mode.value === "roster";
+        const [image, sourceId] = await Promise.all([
+          readData(file),
+          revising ? null : import("./scan-source.js").then((m) => m.scanSource(file)),
+        ]);
+        if (ticket !== epoch || !output.isConnected) return;
         const args = {
           calendarId: cal.value,
           image,
@@ -88,93 +89,35 @@ export function scanEvents(state, refresh, date) {
         if (ticket !== epoch || !output.isConnected) return;
         if (!Array.isArray(response.events) || response.events.length > 100)
           throw Error("识别结果超出 100 条或格式错误");
-        const drafts = response.events.map((event, i) => draftRow(event, i));
+        const order = new Map();
+        const drafts = response.events.map((event, i) => draftRow(event, i, order));
         if (!drafts.length) {
           status.textContent = "没有识别出带日期的日程";
           return;
         }
         const rows = el("div", undefined, "scan-drafts");
-        const receipt = el("p", "", "subtle");
-        const sourceId = "scan-" + uid();
-        let prepared,
-          draftRevision = 0;
-        const commit = action(
-          "确认导入",
-          async () => {
-            if (!prepared) return;
-            const result = await command(prepared);
-            await refresh();
-            $("dialog").close();
-            message(
-              "已导入 " +
-                result.rows.filter(
-                  (r) => r.outcome === "created" || r.outcome === "updated",
-                ).length +
-                " 条日程",
-            );
-          },
-          "primary",
-        );
-        commit.hidden = true;
-        rows.oninput = () => {
-          draftRevision++;
-          prepared = null;
-          commit.hidden = true;
-          receipt.textContent = "";
-        };
+        const review = batchReview(refresh);
+        rows.oninput = roster.name.oninput = review.reset;
         rows.append(...drafts.map((d) => d.node));
         const preview = form(
           "预览选中的日程",
           async () => {
             const entries = drafts
               .filter((d) => d.checked())
-              .map((d) => ({ externalId: d.id, event: d.value() }));
-            if (!entries.length) throw Error("请至少选择一条日程");
-            const revision = draftRevision,
-              operationId = uid(),
-              batch = { source: sourceId, rows: entries },
-              calendarId = cal.value;
-            const result = await command({
-              op: "import.preview",
-              calendarId,
-              batch,
-              operationId,
-            });
-            if (
-              ticket !== epoch ||
-              revision !== draftRevision ||
-              !receipt.isConnected
-            )
-              return;
-            const bad = result.rows.filter(
-              (r) => !["created", "updated", "unchanged"].includes(r.outcome),
-            );
-            if (bad.length)
-              throw Error(
-                "请核对第 " +
-                  bad.map((x) => x.index + 1).join("、") +
-                  " 条日程",
-              );
-            prepared = {
-              op: "import.commit",
-              calendarId,
-              operationId,
-              batch: {
-                ...batch,
-                rows: entries.map((entry, i) => ({
-                  ...entry,
-                  baseVersion: result.rows[i].baseVersion,
-                })),
-              },
-            };
-            receipt.textContent = "已预览 " + entries.length + " 条";
-            commit.hidden = false;
+              .map((d) => {
+                const event = d.value();
+                if (!revising) return { externalId: d.id, event };
+                return rosterEntry(event);
+              });
+            await review.preview(cal.value, revising ? roster.value() : sourceId, entries);
           },
           rows,
         );
-        output.append(preview, receipt, commit);
+        output.append(preview, review.node);
       },
       field("写入日历", cal),
+      field("导入方式", mode),
+      roster.label,
       field("图片（可拍照或从相册选择）", photo),
       field("识别参考日期", reference),
       explain,
@@ -183,7 +126,7 @@ export function scanEvents(state, refresh, date) {
     output,
   );
 }
-function draftRow(raw, i) {
+function draftRow(raw, i, order) {
   const span = raw?.span;
   if (typeof raw?.title !== "string" || !["date", "timed"].includes(span?.kind))
     throw Error("第 " + (i + 1) + " 条识别结果缺少有效标题或日期");
@@ -211,9 +154,11 @@ function draftRow(raw, i) {
     pair(field("开始", start), field(timed ? "结束" : "结束（含当日）", end)),
   );
   if (timed) node.append(el("small", zoneId));
+  const original = span.start.slice(0, 10);
+  order.set(original, (order.get(original) || 0) + 1);
   return {
     node,
-    id: "row-" + (i + 1),
+    id: original + "-" + order.get(original),
     checked: () => checked.checked,
     value: () => {
       if (!title.value.trim() || !start.value || !end.value)
@@ -231,4 +176,34 @@ function draftRow(raw, i) {
       };
     },
   };
+}
+
+export function rosterEntry({ title, span }) {
+  const timed = span.kind === "timed",
+    start = span.start.slice(0, 10),
+    dayAfter = plus(start, 1);
+  const result = { title, span: { kind: "date", start, end: dayAfter }, shiftVersion: 1 };
+  if (timed) {
+    const from = span.start.slice(11, 16),
+      to = span.end.slice(11, 16);
+    if (from === to || span.end.slice(0, 10) !== (to < from ? dayAfter : start))
+      throw Error(start + " 班次需在 24 小时内，请核对跨夜日期");
+    result.shift = { kind: "work", start: from, end: to, zone: span.zone, breakMinutes: 0 };
+  } else if (span.end !== dayAfter) {
+    throw Error(start + " 班表修订只接受单日安排，请核对结束日期");
+  } else if (/^(休息|休|年假|调休|休假|公休|休息日|OFF)$/i.test(title)) {
+    result.shift = { kind: "rest" };
+    result.reminderMinutes = [];
+  } else {
+    const match = title.match(
+      /(?:^|\D)([01]?\d|2[0-3])[:：]([0-5]\d)\s*[-~～—–至]\s*([01]?\d|2[0-3])[:：]([0-5]\d)(?!\d)/,
+    );
+    if (match) {
+      const from = match[1].padStart(2, "0") + ":" + match[2],
+        to = match[3].padStart(2, "0") + ":" + match[4];
+      if (from === to) throw Error(start + " 上下班时间不能相同");
+      result.shift = { kind: "work", start: from, end: to, zone, breakMinutes: 0 };
+    }
+  }
+  return { externalId: start, event: result };
 }

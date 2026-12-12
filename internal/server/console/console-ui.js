@@ -105,6 +105,7 @@ export const auditLabels = {
   "instance.releasePublish": "发布安卓版本",
   "instance.releaseWithdraw": "撤回安卓版本",
   "instance.backupCreate": "创建数据库备份",
+  "instance.backupScheduleSave": "修改自动备份计划",
   "instance.invite": "发放注册码",
   "instance.recovery": "发放恢复码",
   "instance.cancelRecovery": "撤销恢复码",

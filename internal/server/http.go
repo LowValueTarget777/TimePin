@@ -31,19 +31,22 @@ import (
 var assets embed.FS
 
 type App struct {
-	consoleLAN       netip.Prefix
-	backupLock       sync.Mutex
-	DB               *sql.DB
-	APIOnly          bool
-	OpenRegistration bool
-	SecureCookies    bool
-	hashSlots        chan struct{}
-	Model            ModelConfig
-	chatSlots        chan struct{}
+	hooks             []hookTarget
+	automationChanged chan struct{}
+	consoleLAN        netip.Prefix
+	backupLock        sync.Mutex
+	backupChanged     chan struct{}
+	DB                *sql.DB
+	APIOnly           bool
+	OpenRegistration  bool
+	SecureCookies     bool
+	hashSlots         chan struct{}
+	Model             ModelConfig
+	chatSlots         chan struct{}
 }
 
 func NewApp(db *sql.DB, open, secure bool) *App {
-	return &App{DB: db, OpenRegistration: open, SecureCookies: secure, hashSlots: make(chan struct{}, 2), chatSlots: make(chan struct{}, 2)}
+	return &App{DB: db, automationChanged: make(chan struct{}, 1), OpenRegistration: open, SecureCookies: secure, hashSlots: make(chan struct{}, 2), chatSlots: make(chan struct{}, 2), backupChanged: make(chan struct{}, 1)}
 }
 func (a *App) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -69,6 +72,9 @@ func (a *App) Handler() http.Handler {
 	a.mountConsole(console)
 	a.mountReleases(mux, console)
 	root := http.NewServeMux()
+	root.HandleFunc("/.well-known/caldav", davRedirect)
+	root.HandleFunc("/dav", davRedirect)
+	root.HandleFunc("/dav/", a.dav)
 	admin := a.consoleNetwork(console)
 	for _, path := range []string{"/admin", "/admin/", consolePath, consolePath + "/"} {
 		root.Handle(path, admin)
@@ -138,6 +144,9 @@ func (a *App) response(fn apiFunc, jsonPost bool) http.HandlerFunc {
 			r.Body = http.MaxBytesReader(w, r.Body, 16<<20)
 		}
 		value, e := fn(w, r)
+		if e == nil && r.URL.Path == "/api/v1/ai/confirm" {
+			a.wakeAutomations()
+		}
 		if _, sent := value.(streamResponse); sent {
 			return
 		}
@@ -443,7 +452,7 @@ func (a *App) management(w http.ResponseWriter, r *http.Request) (any, error) {
 	if e := d.Decode(&m); e != nil {
 		return nil, invalid("管理请求格式无效")
 	}
-	if strings.HasPrefix(m.Op, "instance.") || strings.HasPrefix(m.Op, "display.") || strings.HasPrefix(m.Op, "profile.") || strings.HasPrefix(m.Op, "model.") || strings.HasPrefix(m.Op, "token.") || m.Op == "calendar.publish" || m.Op == "calendar.delete" {
+	if strings.HasPrefix(m.Op, "instance.") || strings.HasPrefix(m.Op, "memory.") || strings.HasPrefix(m.Op, "display.") || strings.HasPrefix(m.Op, "profile.") || strings.HasPrefix(m.Op, "model.") || strings.HasPrefix(m.Op, "token.") || m.Op == "calendar.publish" || m.Op == "calendar.delete" || m.Op == "calendar.trash" || m.Op == "calendar.restore" {
 		if e := contract.ValidateManagement(raw); e != nil {
 			return nil, invalid("管理操作的参数无效")
 		}
@@ -452,6 +461,9 @@ func (a *App) management(w http.ResponseWriter, r *http.Request) (any, error) {
 		s, e := identity(tx, r)
 		if e != nil {
 			return nil, e
+		}
+		if expected := r.Header.Get("X-TimePin-User"); expected != "" && expected != s.user.ID {
+			return nil, problem{409, "账号已切换，请重新打开日历"}
 		}
 		return a.scopedManage(tx, s, m)
 	})
@@ -465,6 +477,13 @@ func (a *App) commands(w http.ResponseWriter, r *http.Request) (any, error) {
 		s, e := identity(tx, r)
 		if e != nil {
 			return nil, e
+		}
+		if expected := r.Header.Get("X-TimePin-User"); expected != "" && expected != s.user.ID {
+			return nil, problem{409, "账号已切换，请重新打开日历"}
+		}
+		// Ordinary reads do not wake the notification worker.
+		if bytes.Contains(raw, []byte("operationId")) || bytes.Contains(raw, []byte(`\u`)) {
+			defer a.wakeAutomations()
 		}
 		return execute(r.Context(), tx, s, raw)
 	})

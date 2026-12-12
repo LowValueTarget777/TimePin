@@ -79,7 +79,7 @@ func execute(ctx context.Context, tx *sql.Tx, s access, raw json.RawMessage) (js
 }
 func (a *App) scopedManage(tx *sql.Tx, s access, m management) (any, error) {
 	if s.target != "" {
-		if !strings.HasPrefix(m.Op, "calendar.") || m.Op == "calendar.create" || m.Op == "calendar.publish" {
+		if !strings.HasPrefix(m.Op, "calendar.") || m.Op == "calendar.create" || m.Op == "calendar.publish" || m.Op == "calendar.trash" || m.Op == "calendar.restore" {
 			return nil, denied
 		}
 		if m.Op == "calendar.delete" && s.target == allCalendars {

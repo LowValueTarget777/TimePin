@@ -5,7 +5,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
+	"timepin/calendar"
 )
 
 func TestChatCalendarSelection(t *testing.T) {
@@ -44,6 +46,10 @@ func TestChatCalendarSelection(t *testing.T) {
 				if last.Content != "ambiguous" {
 					args["calendarId"] = target
 				}
+			}
+			if last.Content == "share-other" {
+				name = "availability_share"
+				args = obj{"calendarId": target, "baseVersion": 0, "calendarIds": []string{"unselected"}}
 			}
 			b, _ := json.Marshal(args)
 			answer["tool_calls"] = []any{obj{"id": "tool", "type": "function", "function": obj{"name": name, "arguments": string(b)}}}
@@ -91,6 +97,12 @@ func TestChatCalendarSelection(t *testing.T) {
 	target = second
 	call("reader", 403)
 	target = first
+	call("share-other", 403)
+	selection := chatScope{{Calendar: calendar.Calendar{ID: first}}}
+	filtered, err := selection.memberSelection([]byte(`{"items":[],"calendarIds":["unselected"],"version":1}`))
+	if err != nil || strings.Contains(string(filtered), "unselected") {
+		t.Fatal(string(filtered), err)
+	}
 	if call("edit", 200)["status"] != "confirmation" {
 		t.Fatal("expected target preview")
 	}

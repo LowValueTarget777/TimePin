@@ -1,5 +1,21 @@
 import { command, day, message, plus, zone } from "./ui.js";
 import { browserReminderOptions, workspace } from "./workspace.js";
+import { toZoned } from "./event.js";
+
+export function reminderStart(event) {
+  const { span, shift } = event;
+  if (span.kind !== "date") return Date.parse(span.start);
+  if (shift?.kind === "rest") return NaN;
+  if (shift?.kind === "work") {
+    try {
+      return Date.parse(toZoned(span.start + "T" + shift.start, shift.zone));
+    } catch {
+      // A non-existent local time must not suppress reminders for other events.
+      return NaN;
+    }
+  }
+  return new Date(span.start + "T09:00:00").getTime();
+}
 
 // Schedule just the next due notification. A visible, already-open client refreshes
 // the queue on account revision changes and at the next midnight.
@@ -39,7 +55,7 @@ export function browserReminders() {
       today = day(now),
       tomorrow = plus(today, 1);
     const queryWindow = {
-      start: today,
+      start: plus(today, -2),
       end: plus(today, 30),
       zone,
       ...(pref.participantsOnly ? { participantId: id } : {}),
@@ -66,9 +82,7 @@ export function browserReminders() {
       for (const event of batch.events) {
         const s = event.span,
           all = s.kind === "date",
-          start = all
-            ? new Date(s.start + "T09:00:00").getTime()
-            : Date.parse(s.start);
+          start = reminderStart(event);
         const startDay = all ? s.start : day(new Date(s.start)),
           endDay = all ? plus(s.end, -1) : day(new Date(Date.parse(s.end) - 1));
         if (startDay <= today && today <= endDay) todayCount++;

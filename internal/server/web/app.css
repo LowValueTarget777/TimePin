@@ -1154,7 +1154,23 @@ dialog .error {
   @keyframes send-menu-in { from { opacity: 0; transform: translateY(4px) scale(.98); } }
 }
 
-.assistant-drawer .chat-controls.scoped-controls { grid-template-columns: 1fr; gap: 10px; }
+.assistant-drawer .chat-controls.scoped-controls { gap: 10px; }
+.scoped-controls .chat-scope { grid-column: 1 / -1; }
+.chat-toolbar, .voice-draft, .chat-starters {
+  display: flex;
+  align-items: center;
+  gap: 6px 10px;
+  flex-wrap: wrap;
+}
+.chat-toolbar button { font-size: 13px; padding: 5px; }
+.chat-toolbar button:last-child { margin-left: auto; color: var(--muted); }
+.voice-draft small { flex: 1; line-height: 1.4; font-size: 12px; }
+.voice-draft button { border-radius: 18px; background: var(--wash); color: var(--green); }
+.voice-draft button[aria-pressed="true"] { color: var(--surface); background: var(--green); }
+.chat-panel .planner-entry { margin: 8px 0; }
+.memory-panel textarea { resize: vertical; }
+.memory-panel form label:first-child { display: flex; align-items: center; justify-content: space-between; }
+.memory-panel input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--green); }
 .chat-scope { margin: 0; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; }
 .chat-scope legend { color: var(--muted); padding: 0 4px; font-size: 13px; }
 .chat-controls .chat-scope label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; cursor: pointer; }

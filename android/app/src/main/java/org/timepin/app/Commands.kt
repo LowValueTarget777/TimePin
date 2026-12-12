@@ -95,6 +95,7 @@ class Commands(private val db: Store) {
                                     }
                                     r.put("version", r.optLong("version") + 1)
                                         .put("deleted", op == "event.delete")
+                                    db.recordHistory(book, old, actor, op == "event.delete")
                                     db.saveRecord(book.id, r, old?.source ?: 0)
                                     owners.add(r.getString("creatorId"))
                                     changed.add(id)
@@ -138,6 +139,7 @@ class Commands(private val db: Store) {
                                                             previous!!.getLong("version") -> next
                                                         else -> h.getLong("source")
                                                     }
+                                                db.recordHistory(book, old, actor, removed)
                                                 db.saveRecord(book.id, r, source)
                                                 changed.add(id)
                                             }
@@ -208,6 +210,7 @@ class Commands(private val db: Store) {
                                             "previous" to r,
                                         )
                                     )
+                                    db.recordHistory(book, old, actor, false)
                                     db.saveRecord(
                                         book.id,
                                         obj(

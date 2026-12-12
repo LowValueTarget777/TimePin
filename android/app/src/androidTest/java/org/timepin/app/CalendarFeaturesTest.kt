@@ -262,7 +262,7 @@ class CalendarFeaturesTest : InstrumentationTestCase() {
         val name = "qa-import-migration-" + uid()
         val book = Book("system-upgrade", "升级日历", "#118844")
         fun open() = androidx.room.Room.databaseBuilder(ctx, Store::class.java, name)
-            .addMigrations(Store.systemImportMigration, Store.replicaMigration, Store.additionMigration, Store.plannerMigration).build()
+            .addMigrations(Store.systemImportMigration, Store.replicaMigration, Store.additionMigration, Store.plannerMigration, Store.recoveryMigration).build()
         try {
             val db = open()
             try {
@@ -280,6 +280,8 @@ class CalendarFeaturesTest : InstrumentationTestCase() {
             android.database.sqlite.SQLiteDatabase.openDatabase(ctx.getDatabasePath(name).path, null, 0).use {
                 it.execSQL("DROP TABLE system_observations")
                 it.execSQL("DROP TABLE planner_materials")
+                it.execSQL("DROP TABLE book_trash")
+                it.execSQL("DROP TABLE event_history")
                 it.execSQL("ALTER TABLE books RENAME TO books_new")
                 it.execSQL("CREATE TABLE books (id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL, visible INTEGER NOT NULL, origin TEXT NOT NULL, user TEXT NOT NULL, role TEXT NOT NULL, cursor TEXT NOT NULL, publication TEXT NOT NULL)")
                 it.execSQL("INSERT INTO books SELECT id,name,color,visible,origin,user,role,cursor,publication FROM books_new")
@@ -294,7 +296,7 @@ class CalendarFeaturesTest : InstrumentationTestCase() {
                 assertTrue(first.getLong("addedAt") < second.getLong("addedAt"))
                 assertEquals(2, first.getInt("version"))
                 assertTrue(upgraded.rows().observations(book.id,listOf("shift")).isEmpty())
-                assertEquals(5,upgraded.openHelper.readableDatabase.version)
+                assertEquals(6,upgraded.openHelper.readableDatabase.version)
             } finally { upgraded.close() }
         } finally { ctx.deleteDatabase(name) }
     }

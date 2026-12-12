@@ -19,35 +19,54 @@ internal class DeviceCommands(private val c: Context) {
         }
     }
 
-    fun readOnly(op: String) = op.endsWith(".detail") || op.endsWith(".list") || op=="event.search"
+    fun readOnly(op: String) = op.endsWith(".detail") || op.endsWith(".list") ||
+        op in setOf("event.search", "event.history", "event.trash", "calendar.trash", "shift.stats", "automation.log",
+            "collab.members", "availability.query", "event.readers", "ics.export", "ics.preview")
 
-    fun syncStatus(db: Store, book: Book): JSONObject = db.atomic {
+    fun syncStatus(db: Store, book: Book, seq: Long? = null): JSONObject = db.atomic {
         val sql = db.rows()
-        val head = sql.head(book.id)
+        val head = if (seq == null) sql.head(book.id) else sql.queued(book.id, seq) ?: error("草稿已处理或不属于这本日历")
         val info = obj("calendarId" to book.id, "name" to book.name, "linked" to book.origin.isNotEmpty(),
             "role" to book.role, "pendingCount" to (if (head == null) 0 else sql.queueCount(book.id)),
             "status" to (head?.state ?: "ready"))
-        if (head != null && head.state != "pending") {
+        if (book.origin.isNotEmpty()) {
+            val a = Account.read(c)
+            require(a != null && a.origin == book.origin && a.user == book.user) { "账号已切换，请重新打开" }
+            val health = SyncHealth.read(c, a, book.id)
+            info.put("lastSuccessAt", health.lastSuccessAt).put("lastError", health.lastError)
+        }
+        if (head != null && book.role != "none" && head.state != "pending") {
             val edit = JSONObject(head.command)
             val current = runCatching { JSONObject(head.detail).optJSONObject("current") }.getOrNull()
             fun summary(event: JSONObject?) = event?.let { obj("title" to it.optString("title"), "span" to it.optJSONObject("span")) }
-            info.put("revision", Sync.queueRevision(sql.queue(book.id)))
+            val retry = edit.optString("op") == "event.replace" && current?.optBoolean("deleted", true) == false &&
+                (book.role in setOf("manager", "editor") || book.role == "contributor" && current.optString("creatorId") == book.user)
+            info.put("seq", head.seq)
+                .put("revision", Sync.queueRevision(if (seq == null) sql.queue(book.id) else listOf(head)))
                 .put("localEvent", summary(edit.optJSONObject("event")))
                 .put("remoteEvent", summary(current?.optJSONObject("event")))
-                .put("canRetryLocal", info.getInt("pendingCount") == 1 && edit.optString("op") == "event.replace" && current?.optBoolean("deleted", true) == false)
+                .put("canRetryLocal", retry && (seq != null || info.getInt("pendingCount") == 1))
         }
         info
     }
 
+    fun memory(op: String, args: JSONObject, session: Account?): JSONObject {
+        Contract.check(schemas.getJSONObject(op), args)
+        return AssistantMemory.execute(c, session, op, args)
+    }
+
     fun run(op: String, args: JSONObject): JSONObject {
+        if (op == "memory.detail" || op == "memory.update") return memory(op, args, Account.read(c))
         Contract.check(schemas.getJSONObject(op), args)
         val db = Store.get(c)
+        if (op == "calendar.trash" || op == "calendar.restore") return calendarRecovery(c, db, op, args)
         if (plannerTools.has(op)) {
             val b=db.accountBooks(c).find { it.id==args.getString("calendarId") && it.role!="none" } ?: error("日历不可用")
             val result=plannerRequest(c,b,Account.read(c),op,args)
-            if (!readOnly(op)) {
-                Widgets.refresh(c,setOf(b.id))
-                if (b.origin.isNotEmpty()) Sync.retryWhenOnline(c)
+            if (!readOnly(op) && !op.startsWith("automation.") && !teamCommand(op) && !op.startsWith("subscription.")) {
+                if (op != "event.restore" || b.origin.isEmpty()) Widgets.refresh(c,setOf(b.id))
+                if (op == "event.restore") Reminders.reschedule(c)
+                else if (b.origin.isNotEmpty()) Sync.retryWhenOnline(c)
             }
             return result
         }
@@ -82,10 +101,7 @@ internal class DeviceCommands(private val c: Context) {
                             if (offset == 0 && draft.role != "none" && draft.state != "pending") {
                                 db.rows().draftReceiptPreview(account.origin, account.user, seq)
                                     ?.takeIf { it.isNotEmpty() }?.let { put("receiptPreview", it) }
-                            }
-                            if (offset == 0 && draft.role != "none" && draft.state != "pending" &&
-                                db.rows().head(draft.calendarId)?.seq == seq) {
-                                put("resolution", syncStatus(db, requireNotNull(db.rows().book(draft.calendarId))))
+                                put("resolution", syncStatus(db, requireNotNull(db.rows().book(draft.calendarId)), seq))
                             }
                         }
                     }
@@ -103,7 +119,7 @@ internal class DeviceCommands(private val c: Context) {
                     Backdrops.save(c, id, if (op == "background.photo") args.copyJson().put("mode","photo") else args)
                     for ((widget, kind) in widgets) {
                         if (widget == id || id == 0 && Backdrops.read(c,widget).mode == "follow")
-                            Widgets.render(c,widget,kind == "month")
+                            Widgets.render(c,widget,kind)
                     }
                     if (id == 0) c.contentResolver.notifyChange(Uri.parse("content://" + c.packageName + ".device"), null)
                 }
@@ -117,11 +133,11 @@ internal class DeviceCommands(private val c: Context) {
                     val kind = installed[id] ?: error("组件已被移除")
                     val ids = args.getJSONArray("calendarIds").strings().toSet()
                     require(ids.all { cal -> books.any { it.id == cal } }) { "日历不可用" }
-                    if (args.has("view") || args.has("date")) Widgets.setViewMode(c,id,kind=="month",
-                        args.optString("view",Widgets.viewMode(c,id,kind=="month")),
+                    if (args.has("view") || args.has("date")) Widgets.setViewMode(c,id,kind,
+                        args.optString("view",Widgets.viewMode(c,id,kind)),
                         args.optString("date").takeIf { it.isNotEmpty() }?.let(LocalDate::parse))
                     Widgets.save(c, id, ids)
-                    Widgets.render(c,id,kind == "month")
+                    Widgets.render(c,id,kind)
                     return obj("ok" to true)
                 }
                 obj("widgets" to JSONArray(installed.map { (id, kind) ->
@@ -130,7 +146,7 @@ internal class DeviceCommands(private val c: Context) {
                         selected?.contains(it.id) ?: it.visible
                     }.map { it.id })).apply {
                         put("background",Backdrops.detail(c,id))
-                        val view = Widgets.viewMode(c,id,kind=="month")
+                        val view = Widgets.viewMode(c,id,kind)
                         put("view",view)
                         if (view in setOf("week","day")) put("date",Widgets.anchorDay(c,id,LocalDate.now()).toString())
                     }
@@ -138,16 +154,17 @@ internal class DeviceCommands(private val c: Context) {
             }
             "sync.detail", "sync.run", "sync.resolve" -> {
                 val id = args.getString("calendarId")
+                val seq = if (args.has("seq")) args.getLong("seq") else null
                 require(db.accountBooks(c).any { it.id == id && it.role != "none" }) { "日历不可用" }
                 if (op != "sync.detail") {
                     val a = Account.read(c) ?: error("请先登录实例")
                     val sync = Sync(c,db,a)
                     when (op) {
                         "sync.run" -> sync.syncBook(id)
-                        "sync.resolve" -> sync.resolve(id,args.getString("revision"),args.getString("choice"),args.getString("operationId"))
+                        "sync.resolve" -> sync.resolve(id,args.getString("revision"),args.getString("choice"),args.getString("operationId"),seq)
                     }
                 }
-                syncStatus(db, db.rows().book(id) ?: error("日历已移除"))
+                syncStatus(db, db.rows().book(id) ?: error("日历已移除"), if (op == "sync.detail") seq else null)
             }
             "calendar.update", "calendar.visibility" -> {
                 val id = args.getString("calendarId")
@@ -207,25 +224,36 @@ internal class DeviceCommands(private val c: Context) {
                 require(b.role == "manager" || (b.origin.isNotEmpty() && b.role == "none")) { "没有删除权限" }
                 require(b.publication.isEmpty()) { "请先完成日历发布" }
                 val actor = if (b.origin.isEmpty()) localActor else requireNotNull(instanceActor)
+                if (sql.receipt(id, actor, opId) != null) return obj("ok" to true)
+                require(sql.head(id) == null) { "请先处理这本日历的待提交与冲突" }
                 if (b.origin.isNotEmpty()) {
                     requireNotNull(a) { "请先登录实例" }
                     require(b.origin==a.origin && b.user==a.user)
                     a.api("manage",obj("op" to "calendar.delete","operationId" to args.getString("operationId"),"target" to b.serverId))
                 }
                 db.atomic {
+                    if (sql.receipt(id, actor, opId) != null) return@atomic
                     val live = sql.book(id)
-                    if (live == null) {
-                        require(sql.receipt(id, actor, opId) != null) { "日历已被删除" }
-                        return@atomic
-                    }
+                    require(live != null) { "日历已被删除" }
                     require(live.origin == b.origin && live.user == b.user) { "日历归属已变化" }
-                    for (op in sql.queue(id)) { sql.detach(op.seq); sql.dequeue(op.seq) }
-                    sql.clearEvents(id)
-                    sql.clearMaterials(id)
-                    sql.clearReceipts(id)
-                    sql.clearBatches(id)
-                    sql.clearObservations(id)
-                    sql.removeBook(id)
+                    if (live.origin.isEmpty()) {
+                        require(live.role == "manager" && live.publication.isEmpty())
+                        sql.archive(ArchivedBook(id, live.name, live.color, live.visible, live.user,
+                            uid(), System.currentTimeMillis() / 1000, sql.countLive(id)))
+                        sql.removeBook(id)
+                    } else {
+                        sql.clearEvents(id)
+                        sql.clearHistory(id)
+                        sql.clearMaterials(id)
+                        sql.removeArchivedReceipts(id)
+                        sql.clearBatches(id)
+                        sql.clearObservations(id)
+                        // Preserve concurrent offline drafts and any installation-specific alias.
+                        if (sql.head(id) != null || live.remoteId.isNotEmpty()) {
+                            sql.hold(id, "revoked")
+                            sql.save(live.copy(name = "已断开的共享日历", color = "#60766A", role = "none", cursor = ""))
+                        } else sql.removeBook(id)
+                    }
                     sql.save(Receipt(id,actor,opId,"calendar.delete","[]","{}"))
                 }
                 Widgets.refresh(c,setOf(id))

@@ -14,6 +14,7 @@ import {
 import { icon } from "./components.js";
 
 import { modelReply } from "./stream.js";
+import { personalPreference } from "./chat-personal.js";
 
 let presets;
 const keys = new Map();
@@ -55,15 +56,41 @@ export function modelSummary(state) {
 }
 const collaborativeReads = new Set([
   "activity.list",
+  "subscription.list",
+  "collab.members",
+  "availability.query",
+  "poll.list",
+  "swap.list",
+  "event.readers",
+  "automation.list",
+  "automation.log",
+  "shift.list",
+  "shift.stats",
   "event.search",
+  "event.trash",
+  "event.history",
   "label.list",
   "memo.list",
   "thread.list",
 ]);
 const collaborativeWrites = new Set([
+  "subscription.refresh",
+  "subscription.delete",
+  "availability.share",
+  "poll.create",
+  "poll.vote",
+  "poll.close",
+  "swap.request",
+  "swap.respond",
+  "event.ack",
+  "automation.save",
+  "automation.delete",
+  "shift.save",
+  "shift.delete",
   "event.copy",
   "event.attend",
   "event.split",
+  "event.restore",
   "label.save",
   "label.delete",
   "memo.save",
@@ -258,6 +285,7 @@ export async function personalChat(
         );
   const names = new Set(tools.map((t) => t.function.name));
   const key = keys.get(keySlot(user, profile));
+  const preference = account ? "" : await personalPreference(user, signal);
   const messages = [
     {
       role: "system",
@@ -272,7 +300,9 @@ export async function personalChat(
           JSON.stringify(
             books.map(({ id, name, role }) => ({ id, name, role })),
           ) +
-          "。多选时 event_query 省略 calendarId 查询所有选中日历，其他操作指定目标；不确定目标时询问用户。先查询事件取得编号和版本。写入向用户提出操作。",
+          "。多选时 event_query 省略 calendarId 查询所有选中日历，其他操作指定目标。不确定目标时询问用户。先查询事件取得编号和版本。写入向用户提出操作，确认后才生效。" +
+          "创建或修改自动提醒规则时，先调用 automation_list 查看现有规则和接收位置，再通过 automation_save 提案，默认使用 inbox。未确认的提案不能当作已执行。" +
+          (preference ? "\n" + preference : ""),
     },
     ...inbox.history,
     { role: "user", content: inbox.message },
@@ -370,23 +400,37 @@ export async function personalChat(
       execute = () => api("batches?" + query);
     } else if (collaborativeReads.has(op) || collaborativeWrites.has(op)) {
       payload.calendarId = target;
+      const allowed = inbox.calendarIds || [inbox.calendarId];
+      if (op === "availability.share" && (!Array.isArray(payload.calendarIds) ||
+          payload.calendarIds.some(id => !allowed.includes(id))))
+        throw Error("忙闲来源超出所选日历范围");
+      if (op === "availability.share") {
+        const current = await api("workspace", {op:"collab.members", calendarId:target}, {expectedUser:user.id});
+        if (current.version !== payload.baseVersion || current.calendarIds.some(id => !allowed.includes(id)))
+          throw Error("请重新选择全部忙闲来源日历再修改");
+      }
       if (collaborativeReads.has(op)) delete payload.operationId;
       if (
         op === "thread.post" &&
         Object.keys(args).some((k) => !["text", "eventId"].includes(k))
       )
         throw Error("对话仅支持发送文字留言");
-      execute = () => api("workspace", payload, {expectedUser:user.id});
+      execute = async () => {
+        const result = await api("workspace", payload, {expectedUser:user.id});
+        if (op === "collab.members")
+          result.calendarIds = (result.calendarIds || []).filter(id => allowed.includes(id));
+        return result;
+      };
     } else if (op.startsWith("event.") || op.startsWith("import.")) {
       payload.calendarId = target;
       if (["event.query", "event.get", "import.undoPreview"].includes(op))
         delete payload.operationId;
       if (op === "event.create") payload.eventId = "e-" + inbox.operationId;
-      execute = () => command(payload);
+      execute = () => command(payload, {expectedUser:user.id});
     } else {
       if (op.startsWith("calendar.")) payload.target = target;
       if (op.endsWith(".detail")) delete payload.operationId;
-      execute = () => api("manage", payload);
+      execute = () => api("manage", payload, {expectedUser:user.id});
     }
     if (
       [
@@ -420,7 +464,7 @@ export async function personalChat(
         op: op === "import.commit" ? "import.preview" : "import.undoPreview",
       };
       if (op === "import.undo") delete check.operationId;
-      preview = await command(check);
+      preview = await command(check, {expectedUser:user.id});
       if (op === "import.commit") {
         payload.batch.rows.forEach((row, i) => {
           row.baseVersion ??= preview.rows[i].baseVersion;

@@ -20,11 +20,16 @@ internal class PlannerScreen(val app: MainActivity) {
             }
             item("搜索日程",R.drawable.ic_list) { search() }
             item("最近动态",R.drawable.ic_sync) { feed() }
+            item("协作中心", R.drawable.ic_people) { TeamScreen(this@PlannerScreen).choose() }
+            item("自动化中心", R.drawable.ic_clock) { AutomationScreen(this@PlannerScreen).choose() }
+            item("回收站",R.drawable.ic_trash) { RecoveryScreen(app).open() }
             item("未定日期的备忘",R.drawable.ic_calendar) { chooseBook("备忘所属日历", false) { materials(it,"memo") } }
             item("日历标签",R.drawable.ic_sliders) { chooseBook("管理日历标签", false) { materials(it,"label") } }
             item("日时间轴",R.drawable.ic_clock) { timeline(day,1) }
             item("三日时间轴",R.drawable.ic_clock) { timeline(day,3) }
             item("七日时间轴",R.drawable.ic_clock) { timeline(day,7) }
+            item("排班与工时",R.drawable.ic_calendar) { chooseBook("选择排班日历", false) { RosterScreen(this@PlannerScreen, it).open() } }
+            item("日历文件与订阅",R.drawable.ic_list) { chooseBook("选择日历", false) { CalendarFiles(this@PlannerScreen).open(it) } }
             item("从图片识别日程",R.drawable.ic_photo) { chooseBook("导入到日历") { scan(it) } }
             item("分享空闲日期",R.drawable.ic_people) { dates(emptySet(),day,"选择空闲日期",366,"分享图片") { CalendarMedia.shareDates(app,it) } }
         }
@@ -41,7 +46,11 @@ internal class PlannerScreen(val app: MainActivity) {
         if (write && !args.has("operationId")) args.put("operationId",uid())
         fun send() {
             checked(account,true,{ runCatching { plannerRequest(app,b,account,op,args) } }) { result ->
-                result.onSuccess { if (write) { app.autoSync(); app.reload() }; done(it) }.onFailure { e ->
+                result.onSuccess {
+                    if (write && !op.startsWith("automation.") && !teamCommand(op)) { app.autoSync(); app.reload() }
+                    if (op == "swap.respond" && args.optString("decision") == "accept") app.reload()
+                    done(it)
+                }.onFailure { e ->
                     if (e is java.io.IOException) app.calendarDialog().setTitle("暂时无法连接")
                         .setMessage("恢复连接后可重试本次操作。").setNegativeButton("关闭",null)
                         .setPositiveButton("重试") { _,_ -> send() }.show()
@@ -116,6 +125,11 @@ internal class PlannerScreen(val app: MainActivity) {
             inputBooks.forEach { box.addView(it.second) }
             box.addView(keyword); box.addView(participant)
             if(account!=null) box.addView(button("仅我参与") { participant.setText(account.user) })
+            if (account != null) box.addView(button("按成员筛选") {
+                TeamScreen(this@PlannerScreen).choose { book ->
+                    pickMember(book) { id, _ -> participant.setText(id) }
+                }
+            })
             var labelId=""
             val choose=button("筛选标签") {}; box.addView(choose)
             choose.setOnClickListener { chooseBook("标签所属日历",false) { b -> pickLabel(b) { label ->
@@ -233,6 +247,12 @@ internal class PlannerScreen(val app: MainActivity) {
             })
             if(account!=null && b.origin==account.origin && b.user==account.user) {
                 val joined=account.user in e.array("participants").strings()
+                if (b.publication.isEmpty()) {
+                    val team = TeamScreen(this@PlannerScreen)
+                    box.addView(settingRow("已读确认", R.drawable.ic_list, green) { team.readers(b, record) })
+                    if (joined && b.role != "reader" && !e.has("repeat") && e.optJSONObject("shift")?.optString("kind") == "work")
+                        box.addView(settingRow("申请换班", R.drawable.ic_sync, green) { team.request(b, record) })
+                }
                 box.addView(settingRow(if(joined)"退出此日程" else "参加此日程",R.drawable.ic_people,green) {
                     call(b,"event.attend",obj("eventId" to record.getString("id"),"baseVersion" to record.getLong("version"),"joined" to !joined),true) {
                         dlg.dismiss(); message(if(joined)"已退出" else "已参加")

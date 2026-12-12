@@ -34,7 +34,7 @@ func auditChange(tx *sql.Tx, u viewer, m management) error {
 		}
 	}
 	switch m.Op {
-	case "instance.account", "model.grant", "instance.registration", "instance.model":
+	case "instance.account", "model.grant", "instance.registration", "instance.model", "instance.backupScheduleSave":
 		if m.Enabled {
 			setting = "on"
 		} else {
@@ -68,6 +68,8 @@ func checkedDelete(tx *sql.Tx, query string, arg string) (any, error) {
 func (a *App) consoleChange(tx *sql.Tx, m management) (any, error) {
 	ok := map[string]bool{"ok": true}
 	switch m.Op {
+	case "instance.backupScheduleSave":
+		return saveBackupSchedule(tx, m, time.Now())
 	case "instance.accountCreate":
 		return createMember(tx, m.Name, m.salt, m.passwordHash)
 	case "instance.accountRename":

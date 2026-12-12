@@ -1,0 +1,174 @@
+{
+  "calendar": {
+    "id": "work",
+    "ownerKind": "group",
+    "ownerId": "team",
+    "color": "#336699"
+  },
+  "actors": {
+    "alice": {
+      "id": "alice",
+      "role": "editor"
+    }
+  },
+  "steps": [
+    {
+      "as": "alice",
+      "command": {
+        "v": 1,
+        "calendarId": "work",
+        "eventId": "n",
+        "op": "event.create",
+        "operationId": "one",
+        "event": {
+          "title": "夜班",
+          "span": {
+            "kind": "date",
+            "start": "2026-11-17",
+            "end": "2026-11-18"
+          },
+          "shift": {
+            "kind": "work",
+            "start": "22:00",
+            "end": "06:00",
+            "zone": "Asia/Shanghai",
+            "breakMinutes": 30
+          },
+          "reminderMinutes": [
+            30
+          ]
+        }
+      },
+      "expect": {
+        "code": "ok",
+        "record": {
+          "event": {
+            "shift": {
+              "kind": "work",
+              "start": "22:00",
+              "end": "06:00",
+              "zone": "Asia/Shanghai",
+              "breakMinutes": 30
+            }
+          }
+        }
+      }
+    },
+    {
+      "as": "alice",
+      "command": {
+        "v": 1,
+        "calendarId": "work",
+        "eventId": "n",
+        "op": "event.replace",
+        "operationId": "two",
+        "baseVersion": 1,
+        "event": {
+          "title": "旧端改名",
+          "span": {
+            "kind": "date",
+            "start": "2026-11-17",
+            "end": "2026-11-18"
+          },
+          "detailsVersion": 1
+        }
+      },
+      "expect": {
+        "code": "ok",
+        "record": {
+          "event": {
+            "shift": {
+              "kind": "work",
+              "start": "22:00",
+              "end": "06:00",
+              "zone": "Asia/Shanghai",
+              "breakMinutes": 30
+            }
+          }
+        }
+      }
+    },
+    {
+      "as": "alice",
+      "command": {
+        "v": 1,
+        "calendarId": "work",
+        "op": "event.query",
+        "window": {
+          "start": "2026-11-17",
+          "end": "2026-11-19",
+          "zone": "Asia/Shanghai"
+        }
+      },
+      "expect": {
+        "code": "ok",
+        "occurrences": [
+          {
+            "eventId": "n",
+            "shift": {
+              "kind": "work",
+              "start": "22:00",
+              "end": "06:00",
+              "zone": "Asia/Shanghai",
+              "breakMinutes": 30
+            }
+          }
+        ]
+      }
+    },
+    {
+      "as": "alice",
+      "command": {
+        "v": 1,
+        "calendarId": "work",
+        "op": "event.create",
+        "eventId": "bad",
+        "operationId": "invalid",
+        "event": {
+          "title": "夜班",
+          "span": {
+            "kind": "date",
+            "start": "2026-11-17",
+            "end": "2026-11-18"
+          },
+          "shift": {
+            "kind": "work",
+            "start": "22:00",
+            "end": "06:00",
+            "zone": "Asia/Shanghai",
+            "breakMinutes": 480
+          }
+        }
+      },
+      "expect": {
+        "code": "invalid"
+      }
+    },
+    {
+      "as": "alice",
+      "command": {
+        "v": 1,
+        "calendarId": "work",
+        "op": "event.replace",
+        "eventId": "n",
+        "operationId": "three",
+        "baseVersion": 2,
+        "event": {
+          "title": "夜班",
+          "span": {
+            "kind": "date",
+            "start": "2026-11-17",
+            "end": "2026-11-18"
+          },
+          "shiftVersion": 1
+        }
+      },
+      "expect": {
+        "code": "ok",
+        "record": {
+          "version": 3
+        }
+      }
+    }
+  ]
+}

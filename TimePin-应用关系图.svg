@@ -9,7 +9,7 @@
 <text x="53" y="179" font-size="15" fill="#203c38" font-weight="400">日历、系统导入、组件配置与设备助手</text>
 <rect x="821" y="124" width="343" height="72" rx="15" fill="#e2eaf3"/>
 <text x="837" y="154" font-size="20" fill="#334f70" font-weight="650">手机 Room 数据库</text>
-<text x="837" y="179" font-size="15" fill="#203c38" font-weight="400">日程、备忘、待提交操作及组件选择</text>
+<text x="837" y="179" font-size="15" fill="#203c38" font-weight="400">排班、回收站、草稿、备忘和组件选择</text>
 <text x="391" y="153" font-size="16" fill="#203c38" font-weight="400">本机读写 · 无需登录</text>
 <path d="M382 171H799" fill="none" stroke="#51867d" stroke-width="2" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
 <rect x="36" y="213" width="328" height="72" rx="15" fill="#e4eee6"/>
@@ -25,7 +25,7 @@
 <text x="53" y="357" font-size="15" fill="#203c38" font-weight="400">时间轴、讨论附件、动态与日历助手</text>
 <rect x="821" y="302" width="343" height="72" rx="15" fill="#e2eaf3"/>
 <text x="837" y="332" font-size="20" fill="#334f70" font-weight="650">NAS 日历服务器</text>
-<text x="837" y="357" font-size="15" fill="#203c38" font-weight="400">个人日历与团组日历的业务 API</text>
+<text x="837" y="357" font-size="15" fill="#203c38" font-weight="400">共享忙闲、投票、换班与已读确认</text>
 <text x="391" y="331" font-size="16" fill="#203c38" font-weight="400">按账号和当前权限读写</text>
 <path d="M382 349H799" fill="none" stroke="#51867d" stroke-width="2" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
 <rect x="36" y="391" width="328" height="72" rx="15" fill="#e4eee6"/>
@@ -37,12 +37,12 @@
 <text x="391" y="420" font-size="16" fill="#203c38" font-weight="400">请求已授权的共享视图</text>
 <path d="M382 438H799" fill="none" stroke="#51867d" stroke-width="2" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
 <rect x="36" y="480" width="328" height="72" rx="15" fill="#e4eee6"/>
-<text x="53" y="510" font-size="20" fill="#194d42" font-weight="650">CLI、MCP 与机器人</text>
+<text x="53" y="510" font-size="20" fill="#194d42" font-weight="650">CLI、MCP、机器人与 CalDAV</text>
 <text x="53" y="535" font-size="15" fill="#203c38" font-weight="400">令牌可选单本或本人全部日历</text>
 <rect x="821" y="480" width="343" height="72" rx="15" fill="#e2eaf3"/>
 <text x="837" y="510" font-size="20" fill="#334f70" font-weight="650">同一日历服务 API</text>
 <text x="837" y="535" font-size="15" fill="#203c38" font-weight="400">校验身份、操作编号及事件版本</text>
-<text x="391" y="509" font-size="16" fill="#203c38" font-weight="400">搜索、共享协作、批量导入和撤销</text>
+<text x="391" y="509" font-size="16" fill="#203c38" font-weight="400">令牌授权 · 逐本核对当前权限</text>
 <path d="M382 527H799" fill="none" stroke="#51867d" stroke-width="2" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
 <rect x="36" y="569" width="328" height="72" rx="15" fill="#e4eee6"/>
 <text x="53" y="599" font-size="20" fill="#194d42" font-weight="650">实例管理员</text>
@@ -50,7 +50,7 @@
 <rect x="821" y="569" width="343" height="72" rx="15" fill="#e2eaf3"/>
 <text x="837" y="599" font-size="20" fill="#334f70" font-weight="650">实例管理 API</text>
 <text x="837" y="624" font-size="15" fill="#203c38" font-weight="400">建号、改名与密码、注册及模型授权</text>
-<text x="391" y="598" font-size="16" fill="#203c38" font-weight="400">后台专用会话 · 授权、备份与安卓版本发布</text>
+<text x="391" y="598" font-size="16" fill="#203c38" font-weight="400">后台专用会话 · 授权、定时备份与版本发布</text>
 <path d="M382 616H799" fill="none" stroke="#51867d" stroke-width="2" marker-end="url(#arrow)" />
-<text x="39" y="694" font-size="16" fill="#203c38" font-weight="400">Web 与安卓可选择个人或实例模型；账号操作由服务器确认，设备操作在手机确认并执行。</text>
+<text x="39" y="694" font-size="16" fill="#203c38" font-weight="400">Web 与安卓可选模型。语音先转写，偏好由本人开启，账号与设备操作分别确认。</text>
  </svg>

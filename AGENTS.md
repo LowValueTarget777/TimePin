@@ -192,3 +192,29 @@ Windows PowerShell 用 `.\android\gradlew.bat -p android` 并给含 `#` 的类�
 系统日历自动导入变更运行 `CalendarFeaturesTest#testAutomaticSystemImport`、`testAutomaticImportWork` 和 `testSystemImportMigration`。传入 `-e serverUrl` 并运行 `CalendarFeaturesTest#testSystemSourceRoundTrip` 验证系统来源首次上传、修改与 Web 回传。真机分别核对首次读取、前台来源变更、开关、重复扫描零新增批次、已连接来源的自动导入与跨账号隔离与旧库迁移。
 
 更新节假日用 `uv run --script scripts/build_holidays.py` 重新生成离线资源，核对官方年度调整，数据依赖仅用于构建。新增地区同时更新公开契约的代码枚举。
+
+## 恢复、冲突与备份回归
+
+运行 `go test -count=1 -run 'TestRecoveryRoundTrip|TestScheduledBackup|TestDeleteCalendar' ./internal/server`。在隔离实例上运行 `scripts/verify_recovery.cjs`。Android 14 模拟器使用独立 QA 包，传入 `-e serverUrl` 指向 ADB reverse 的隔离实例，运行 `RecoveryTest`、`SyncResolutionTest` 和旧版 Room 升级测试。复核授权、版本、失效链接、原编号、游标与不相关草稿。备份轮换不得清理手动快照。后续新增按日历归属的数据表时同步检查归档表、恢复顺序及过期清理。
+
+排班调整需运行共用样例 `shift.json`、`go test -run TestShift ./internal/server`、浏览器 `scripts/verify_web_roster.cjs`，以及模拟器 QA 包的 `RosterUiTest`、`ShiftCommandsTest`、`DeviceTest#testPortableContract`。使用仅限回环的隔离服务、已授权通知的独立 QA 包。区分模拟时钟触发的系统通知与真实待机表现。
+
+自动化变更运行 `go test -count=1 -run 'TestAutomation|TestScheduledRules|TestWebhook' ./internal/server`，指定 TIMEPIN_TEST_PYTHON 启用跨语言回环，执行 `python -m unittest discover -s examples/astrbot -p test_timepin_webhook.py`。运行浏览器 `scripts/verify_web_rules.cjs` 和模拟器 QA 的 `AutomationUiTest`。只使用独立回环接收端，覆盖签名、重放、失败重试、同批归并和撤权。
+
+### 共享忙闲与换班
+
+运行 `go test -run 'TestAvailability|TestCalendarPoll|TestWallIntervals|TestConfirmSwap|TestChatCalendarSelection' ./internal/server`、`scripts/verify_web_collaboration.cjs` 与模拟器 `TeamUiTest`。忙闲来源仅由本人选择，撤销最后一条授权路径后不得自动恢复，助手不得替换超出选区的来源。核对换班双版本、成员退出、第二条写入失败的整体回滚与已读失效。
+
+### 文件与第三方客户端
+
+执行 `go test -run 'TestICS|TestFeedSubscriptions|TestCalDAV' ./calendar ./internal/server` 、`scripts/verify_web_exchange.cjs` 和模拟器 `CalendarFilesTest`。验证跨时区、单次变更、重复、停权与条件写入。订阅源通过测试替身模拟，不发送私有 URL；网络读取在事务外，保存时须二次验证来源和授权。
+
+### 语音、记忆与日程卡片
+
+运行 `go test -run TestAssistantPreferences ./internal/server`、`scripts/verify_web_voice.cjs` 与模拟器 `AssistantExperienceTest`、`FocusWidgetTest`。测试语音识别只写草稿、无服务降级、本人显式授权、跨账号和选区隔离、版本冲突、关闭清空、规则与改班确认。不得将 memory.update 暴露给内置模型。核对四种卡片模式和旧版组件资源编号。
+
+### 1.0 兼容回归
+
+构建隔离的旧版和新版服务程序后运行 `python scripts/verify_upgrade.py --old <旧程序> --new <新程序>`。运行 `go test -run 'TestSearchSubstrings|TestWorkspaceSearchCursorsSurviveVacuum' ./internal/server`，对照 [Web 验收](./docs/web-acceptance.md) 使用 `python scripts/verify_web.py`。全文索引只筛候选，必须保持原日历权限、短词、字面匹配、标签与游标语义。单条变更流量、十万条入库时间与搜索耗时均须保留。
+
+在专用模拟器用旧版 QA 包和同版运行器执行 `UpgradeTest#testSeed`，再用新版两个 APK 覆盖安装后执行 `UpgradeTest#testAfterUpgrade`。运行器源文件和顺序见[安卓验收说明](./docs/android.md)。按个人会话、角色和批次复核失败路径。

@@ -1,4 +1,6 @@
 import { serverReply } from "./stream.js";
+import { memorySettings, voiceDraft } from "./chat-personal.js";
+import { eventProposal, addUndo, conversationNote } from "./chat-review.js";
 import {
   choices,
   selectModel,
@@ -336,6 +338,7 @@ export function openChat(state, refresh) {
   const panel = el("div", undefined, "chat-panel");
   body.append(panel);
   const menuListeners = new AbortController();
+  const user = state.user;
   const {section:calendar,selected} = calendarChecks(state.calendars, prior);
   const mode = select([["calendar","所选日历"],["account","账号管理"]],priorMode);
   const createCalendar = action("创建日历", () => {
@@ -359,12 +362,21 @@ export function openChat(state, refresh) {
     message.value = "帮我查看所选日历未来七天的日程";
     message.focus();
   }, "chat-starter");
-  log.append(starter);
+  const newRule = action("设置自动提醒", () => {
+    message.value = "每天晚上 8 点提醒我明天要参加的日程，发送到站内记录";
+    message.focus();
+  }, "chat-starter");
+  const starters = el("div",undefined,"chat-starters");
+  starters.append(starter,newRule);
+  log.append(starters);
+  const voice = voiceDraft(message, menuListeners.signal, () => !!controller, availability);
   calendar.onchange = () => {
+    voice.cancel();
     conversation.key = chatContext(state);
     history.length = 0;
-    log.replaceChildren(starter);
+    log.replaceChildren(starters);
     retry = null;
+    lastEntry = null;
     availability();
   };
   let cfg = choices(state.user.id);
@@ -383,10 +395,12 @@ export function openChat(state, refresh) {
   function availability() {
     hint.textContent = mode.value === "calendar" && !selected().length ? "请先勾选至少一本对话日历。" : "可联系管理员开通服务器模型，也可在模型设置中选择个人模型。";
     hint.hidden = !blocked();
-    submit.disabled = blocked() || !!controller;
-    starter.hidden = blocked() || mode.value === "account";
+    submit.disabled = blocked() || !!controller || voice.active();
+    voice.button.disabled = !voice.supported || !!controller;
+    starters.hidden = blocked() || mode.value === "account";
     createCalendar.hidden = mode.value === "account";
     createCalendar.disabled = !!controller;
+    clear.disabled = preferences.disabled = !!controller;
   }
   source.onchange = () => {
     selectModel(state.user.id, source.value);
@@ -401,8 +415,9 @@ export function openChat(state, refresh) {
     message.placeholder = calendar.hidden ? "例如：新建一本名为「排班」的日历" : "例如：把下周五晚上的值班改到周六";
     calendar.onchange();
   };
-  controls.append(field("操作范围",mode), calendar, field("模型来源", source), createCalendar);
+  controls.append(field("操作范围",mode), field("模型来源", source), calendar);
   const configure = action("模型设置", () => {
+    voice.cancel();
     const previous = source.value;
     let edited = false;
     modelSettings(state, () => { edited = true; }, () => {
@@ -414,14 +429,33 @@ export function openChat(state, refresh) {
       configure.focus();
     });
   }, "link chat-configure");
-  panel.append(controls, configure, hint, log);
+  const preferences = action("偏好记忆", () => {
+    voice.cancel();
+    return memorySettings(user, () => {
+      modal("日历助手", true).append(panel);
+      availability();
+      preferences.focus();
+    });
+  }, "link");
+  const clear = action("清空对话", () => {
+    calendar.onchange();
+    message.value = "";
+    message.focus();
+  }, "link");
+  clear.title = "清空本次对话、待确认操作和草稿，已保存的偏好不变";
+  window.addEventListener("timepin-memory", event => {
+    if (event.detail === user.id) calendar.onchange();
+  }, {signal:menuListeners.signal});
+  const toolbar = el("div",undefined,"chat-toolbar");
+  toolbar.append(createCalendar, configure, preferences, clear);
+  panel.append(controls, toolbar, hint, log);
   const stop = action("停止生成", () => controller?.abort(), "chat-stop");
   stop.hidden = true;
   const send = form(
     "发送",
     async () => {
       const prompt = message.value.trim();
-      if (!prompt || blocked() || controller) return;
+      if (!prompt || blocked() || controller || voice.active()) return;
       const isRetry = retry?.message === prompt;
       lastEntry?.querySelector(".retry-chat")?.remove();
       if (!retry || retry.message !== prompt)
@@ -434,7 +468,7 @@ export function openChat(state, refresh) {
           history: history.slice(-8),
         };
       if (isRetry) lastEntry?.remove();
-      starter.remove();
+      starters.remove();
       const reply = el("p", undefined, "chat-reply");
       const status = el("small", "正在连接模型…", "chat-status");
       status.setAttribute("role", "status");
@@ -471,6 +505,7 @@ export function openChat(state, refresh) {
       stop.hidden = false;
       mode.disabled = source.disabled = calendar.disabled = message.readOnly = true;
       configure.disabled = true;
+      clear.disabled = preferences.disabled = voice.button.disabled = true;
       submit.textContent = "发送中…";
       starter.disabled = true;
       createCalendar.disabled = true;
@@ -485,9 +520,9 @@ export function openChat(state, refresh) {
           history:retry.history.map(m => ({...m,content:hideInvite(m.content)}))} : retry;
         const r =
           source.value === "server"
-            ? await api(account ? "ai/actions" : "ai/chat", input, { signal, readStream: r => serverReply(r, update) })
+            ? await api(account ? "ai/actions" : "ai/chat", account ? input : {...input,confirmWrites:true}, { signal, expectedUser:user.id, readStream: r => serverReply(r, update) })
             : await personalChat(
-                state.user,
+                user,
                 cfg.profiles.find((p) => p.id === source.value),
                 input, update, signal, state.calendars.filter(b => selected().includes(b.id)),
               );
@@ -507,25 +542,36 @@ export function openChat(state, refresh) {
           r.status = "confirmation";
           r.confirm = async () => ({text:"已执行账号操作",result:await api("ai/account/confirm",confirmation)});
         }
+        let review;
+        if (r.status === "confirmation" && ["event.create", "event.replace", "event.delete"].includes(r.proposal?.op)) {
+          if (!selected().includes(r.proposal.calendarId)) throw Error("目标不在所选日历范围内");
+          review = await eventProposal(state.calendars, user, r.proposal, signal);
+        }
+        if (r.status === "confirmation" && ["subscription.refresh", "subscription.delete"].includes(r.proposal?.op)) {
+          if (!selected().includes(r.proposal.calendarId)) throw Error("目标不在所选日历范围内");
+          review = await (await import("./exchange.js")).subscriptionProposal(state, r.proposal, signal);
+        }
+        if (r.status === "confirmation" && ["automation.save", "automation.delete"].includes(r.proposal?.op)) {
+          if (!selected().includes(r.proposal.calendarId)) throw Error("目标不在所选日历范围内");
+          review = await (await import("./rules.js")).ruleProposal(state, r.proposal, signal);
+        }
+        if (r.status === "confirmation" && ["availability.share","swap.request","swap.respond","event.ack","poll.create","poll.vote","poll.close"].includes(r.proposal?.op)) {
+          if (!selected().includes(r.proposal.calendarId)) throw Error("目标不在所选日历范围内");
+          review = await (await import("./collaboration.js")).collaborationProposal(state, selected(), r.proposal, signal);
+        }
+        if (review) r.text = review.title;
         paint();
         retry = null;
         message.value = "";
         status.textContent = "回复完成";
         status.classList.add("chat-sr-only");
         reply.textContent = r.text;
+        if (review) entry.append(review.detail);
         if (r.result) entry.append(receipt(r.result, r.proposal));
         if (log.scrollHeight - log.scrollTop - log.clientHeight < 80) log.scrollTop = log.scrollHeight;
-        const previous = { role: "assistant", content: r.text.slice(0, 2000) };
-        const record = r.result?.record;
-        if (record)
-          previous.content +=
-            " " +
-            JSON.stringify({
-              id: record.id,
-              version: record.version,
-              title: record.event?.title,
-            });
+        const previous = { role: "assistant", content: conversationNote(r, r.proposal) };
         history.push({ role: "user", content: prompt }, previous);
+        if (history.length > 8) history.splice(0, history.length - 8);
         if (r.status === "confirmation") {
           const details = el("details");
           details.append(el("summary", "拟提交内容"), jsonView(r.proposal));
@@ -537,11 +583,11 @@ export function openChat(state, refresh) {
                 ? await r.confirm()
                 : await api("ai/confirm", {
                     operationId: r.operationId,
-                  });
-              previous.content =
-                final.text + " " + (final.result?.batchId || "");
+                  }, { expectedUser:user.id });
+              previous.content = conversationNote(final, r.proposal);
               confirm.remove();
               entry.append(el("p", final.text), receipt(final.result));
+              addUndo(entry, user, r.proposal, final.result, previous, refresh, receipt);
               await refresh();
               if (conversation.key !== chatContext(state) && panel.isConnected && $("dialog").open)
                 openChat(state, refresh);
@@ -570,9 +616,11 @@ export function openChat(state, refresh) {
         submit.textContent = "发送";
         starter.disabled = false;
         createCalendar.disabled = false;
+        availability();
       }
     },
     field("消息", message),
+    voice.node,
   );
   const submit = send.querySelector("button[type=submit]");
   sendControls(state.user.id, send, message, submit, menuListeners);

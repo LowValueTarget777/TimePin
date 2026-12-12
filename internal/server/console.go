@@ -134,6 +134,12 @@ func (a *App) consoleManage(_ http.ResponseWriter, r *http.Request) (any, error)
 		return nil, e
 	}
 	var m management
+	locked := false
+	defer func() {
+		if locked {
+			a.backupLock.Unlock()
+		}
+	}()
 	result, err := transaction(r.Context(), a.DB, func(tx *sql.Tx) (any, error) {
 		u, e := consoleIdentity(tx, r)
 		if e != nil {
@@ -148,6 +154,12 @@ func (a *App) consoleManage(_ http.ResponseWriter, r *http.Request) (any, error)
 		if e := contract.ValidateManagement(raw); e != nil {
 			return nil, invalid("后台操作的参数无效")
 		}
+		if m.Op == "instance.backupScheduleSave" {
+			locked = a.backupLock.TryLock()
+			if !locked {
+				return nil, problem{409, "备份正在进行，请稍后修改计划"}
+			}
+		}
 		if m.Op == "instance.backupCreate" || m.Op == "instance.accountCreate" || m.Op == "instance.accountPassword" {
 			return nil, nil
 		}
@@ -155,6 +167,12 @@ func (a *App) consoleManage(_ http.ResponseWriter, r *http.Request) (any, error)
 	})
 	if err == nil && m.Op == "instance.backupCreate" {
 		return a.createBackup(r, m)
+	}
+	if err == nil && m.Op == "instance.backupScheduleSave" {
+		select {
+		case a.backupChanged <- struct{}{}:
+		default:
+		}
 	}
 	if err == nil && (m.Op == "instance.accountCreate" || m.Op == "instance.accountPassword") {
 		return a.consoleCredential(r, m)

@@ -38,8 +38,13 @@ class ActionAssistant(private val ctx: Context, private val db: Store) {
         val a = Account.read(ctx)
         val meta = when (scope) {
             "account" -> obj("groups" to requireNotNull(a) { "请先登录实例" }.api("state").array("groups"))
-            "device" -> obj("calendars" to JSONArray(selectedBooks(ids).map {
-                device.syncStatus(db,it)
+            "device" -> obj("calendars" to JSONArray(selectedBooks(ids).map { book ->
+                db.atomic {
+                    val seqs = db.rows().conflictSeqs(book.id)
+                    device.syncStatus(db, book, seqs.firstOrNull()).apply {
+                        if (seqs.size > 1) put("otherConflicts", JSONArray(seqs.drop(1).map { device.syncStatus(db, book, it) }))
+                    }
+                }
             }), "widgets" to JSONArray(widgets(ids))).apply {
                 put("background", Backdrops.detail(ctx,0).put("supportsWidgetEventBackground",true))
             }
@@ -89,10 +94,18 @@ class ActionAssistant(private val ctx: Context, private val db: Store) {
         } else {
             val args = deviceArgs(op,proposal,binding)
             if (op == "sync.resolve") {
-                val info = device.run("sync.detail",obj("calendarId" to args.getString("calendarId")))
+                val query = obj("calendarId" to args.getString("calendarId"))
+                if (args.has("seq")) query.put("seq", args.getLong("seq"))
+                val info = device.run("sync.detail",query)
                 require(info.optString("revision") == args.getString("revision")) { "冲突已变化，请重新查询" }
-                if (args.getString("choice") == "remote") "采用远端版本将放弃这本日历的全部 ${info.getInt("pendingCount")} 项本机草稿。"
-                else { require(info.optBoolean("canRetryLocal")); "按当前远端版本重新提交本机改班。" }
+                val target = "「${info.getString("name")}」的草稿 #${info.getLong("seq")}"
+                if (args.getString("choice") == "remote") {
+                    if (args.has("seq")) "只放弃$target，采用远端版本？"
+                    else "采用远端版本将放弃这本日历的全部 ${info.getInt("pendingCount")} 项本机草稿。"
+                } else {
+                    require(info.optBoolean("canRetryLocal"))
+                    "将$target 重新提交，替换远端版本？"
+                }
             } else when (op) {
                 "background.update" -> {
                     val target = if (args.has("widgetId")) "组件 " + args.getInt("widgetId") else "雾光主题"
@@ -114,7 +127,11 @@ class ActionAssistant(private val ctx: Context, private val db: Store) {
                 "widgets.update" -> {
                     val kind = Widgets.installed(ctx)[args.getInt("widgetId")]
                     val names = args.getJSONArray("calendarIds").strings().map { db.rows().book(it)!!.name }
-                    "将${if (kind == "month") "桌面月历" else "近期日程"}设为显示：${names.joinToString("、").ifEmpty { "不显示日历" }}？"
+                    val widget = when(kind) { "month" -> "桌面月历"; "focus" -> "日程卡片"; else -> "近期日程" }
+                    val view = args.optString("view").takeIf { it.isNotBlank() }?.let {
+                        " · " + requireNotNull(Widgets.modes(requireNotNull(kind))[it]) { "组件不支持此视图" }
+                    }.orEmpty()
+                    "将$widget$view 设为显示 ${names.joinToString("、").ifEmpty { "不显示日历" }}？"
                 }
                 else -> "确认立即同步这本日历？"
             }

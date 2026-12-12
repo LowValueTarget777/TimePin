@@ -225,3 +225,22 @@ func (a *App) parallelQueries(ctx context.Context, r *http.Request, t turn, call
 	receipt, err := json.Marshal(map[string]any{"code": "ok", "queries": results})
 	return messages, receipt, err
 }
+
+// The directory contains the account's choice of free/busy source calendars.
+// Never send identifiers outside the chat selection to a model.
+func (s chatScope) memberSelection(raw json.RawMessage) (json.RawMessage, error) {
+	var body map[string]any
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return nil, err
+	}
+	visible := []string{}
+	ids, _ := body["calendarIds"].([]any)
+	for _, v := range ids {
+		id, _ := v.(string)
+		if _, ok := s.book(id); ok {
+			visible = append(visible, id)
+		}
+	}
+	body["calendarIds"] = visible
+	return json.Marshal(body)
+}

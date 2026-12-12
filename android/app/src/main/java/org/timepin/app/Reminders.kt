@@ -143,14 +143,20 @@ object Reminders {
         var countToday = 0
         val digestTitles = mutableListOf<String>()
         // Event overrides can be set up to four weeks ahead. Expand a bounded window once.
-        db.visitAgenda(books, day(since), day(horizon).plusDays(29), zone, participant) { slot ->
+        // A shift keeps its roster date in the grid even on a phone in another zone.
+        // Include both sides of the date line and overnight work in catch-up delivery.
+        db.visitAgenda(books, day(since).minusDays(2), day(horizon).plusDays(31), zone, participant) { slot ->
             if (options.digestTime.isNotEmpty() && today in slot.span.daysIn(zone).let { it.first..it.second }) {
                 countToday++
                 if (digestTitles.size < 3) digestTitles.add(slot.title)
             }
-            val starts =
-                if (slot.span.kind == "date") slot.span.first.atTime(9, 0).atZone(zone).toInstant()
-                else OffsetDateTime.parse(slot.span.start).toInstant()
+            val shift = slot.shift
+            if (shift?.optString("kind") == "rest") return@visitAgenda
+            val starts = when {
+                shift != null -> shiftStart(slot.span.first, shift).toInstant()
+                slot.span.kind == "date" -> slot.span.first.atTime(9, 0).atZone(zone).toInstant()
+                else -> OffsetDateTime.parse(slot.span.start).toInstant()
+            }
             // If the phone slept through several alerts, deliver the most recent due one.
             var dueNow: Long? = null
             for (minutes in slot.reminders ?: fallback) {
@@ -159,9 +165,11 @@ object Reminders {
                 else if (due > since) dueNow = maxOf(dueNow ?: due, due)
             }
             if (dueNow == null) return@visitAgenda
-            val ends =
-                if (slot.span.kind == "date") slot.span.last.atStartOfDay(zone).toInstant()
-                else OffsetDateTime.parse(slot.span.end).toInstant()
+            val ends = when {
+                shift != null -> shiftEnd(slot.span.first, shift).toInstant()
+                slot.span.kind == "date" -> slot.span.last.atStartOfDay(zone).toInstant()
+                else -> OffsetDateTime.parse(slot.span.end).toInstant()
+            }
             if (ends.toEpochMilli() <= now) return@visitAgenda
             val date = slot.span.daysIn(zone).first
             val key =
@@ -184,7 +192,7 @@ object Reminders {
                     " · " +
                     date +
                     " " +
-                    slot.span.label(zone).ifEmpty { "全天" }
+                    (shift?.let { shiftLabel(it, zone) } ?: slot.span.label(zone).ifEmpty { "全天" })
             val alert =
                 Notification.Builder(c, CHANNEL)
                     .setSmallIcon(R.drawable.ic_calendar)

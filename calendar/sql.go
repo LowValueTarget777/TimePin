@@ -50,26 +50,8 @@ func ExecuteSQL(ctx context.Context, tx *sql.Tx, info Calendar, p Principal, raw
 			return nil, err
 		}
 		defer rows.Close()
-		var scanErr error
-		result := query(*cmd.Window, info.Color, func(yield func(Record) bool) {
-			for rows.Next() {
-				var raw []byte
-				var r Record
-				if scanErr = rows.Scan(&raw); scanErr != nil {
-					return
-				}
-				if scanErr = json.Unmarshal(raw, &r); scanErr != nil {
-					return
-				}
-				if !yield(r) {
-					return
-				}
-			}
-		})
-		if scanErr != nil {
-			return nil, scanErr
-		}
-		if err = rows.Err(); err != nil {
+		result, err := queryRows(rows, *cmd.Window, info.Color)
+		if err != nil {
 			return nil, err
 		}
 		return json.Marshal(result)
@@ -250,4 +232,27 @@ func indexDays(e Event) (string, string) {
 		}
 	}
 	return first, last
+}
+
+func queryRows(rows *sql.Rows, window Window, color string) (reply, error) {
+	var scanErr error
+	result := query(window, color, func(yield func(Record) bool) {
+		for rows.Next() {
+			var raw []byte
+			var r Record
+			if scanErr = rows.Scan(&raw); scanErr != nil {
+				return
+			}
+			if scanErr = json.Unmarshal(raw, &r); scanErr != nil {
+				return
+			}
+			if !yield(r) {
+				return
+			}
+		}
+	})
+	if scanErr != nil {
+		return reply{}, scanErr
+	}
+	return result, rows.Err()
 }

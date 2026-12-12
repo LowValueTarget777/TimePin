@@ -716,7 +716,10 @@ class DeviceTest : InstrumentationTestCase() {
                 obj("v" to 1, "op" to "event.get", "calendarId" to primary, "eventId" to "shift-qa")
             assertEquals(2L, a.api("commands", get).getJSONObject("record").getLong("version"))
             b = db.rows().book(primary)!!
-            assistant.chat(b, "用实例模型把交接班调整为晚班", JSONArray(), false)
+            val remoteTurn = assistant.chat(b, "用实例模型把交接班调整为晚班", JSONArray(), false)
+            assertTrue(remoteTurn.confirmation.isNotBlank())
+            assertEquals(2L, a.api("commands", get).getJSONObject("record").getLong("version"))
+            assistant.confirm(b, remoteTurn)
             assertEquals(
                 3L,
                 JSONObject(db.rows().entry(primary, "shift-qa")!!.json).getLong("version"),

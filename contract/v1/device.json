@@ -1,4 +1,13 @@
 {
+  "memory.detail": {
+    "type":"object","description":"本人查看偏好记忆，登录时读取服务器账号，未登录时读取本机。返回 enabled、text、version。不可交给模型调用。",
+    "properties":{},"required":[],"additionalProperties":false
+  },
+  "memory.update": {
+    "type":"object","description":"本人明确保存偏好记忆。关闭时传空文本并清除旧内容。成功返回 ok、version。不可交给模型调用。",
+    "properties":{"operationId":{"type":"string","minLength":1,"maxLength":128},"baseVersion":{"type":"integer","minimum":0},"enabled":{"type":"boolean"},"text":{"type":"string","maxLength":1000}},
+    "required":["operationId","baseVersion","enabled","text"],"additionalProperties":false
+  },
   "updates.detail": {
     "type":"object","description":"读取当前手机、已登录实例和账号是否跳过指定安卓构建的自动更新提示。返回 versionCode 和 skipped，离线可读。",
     "properties":{"versionCode":{"type":"integer","minimum":1,"maximum":2147483647}},"required":["versionCode"],"additionalProperties":false
@@ -138,7 +147,7 @@
   },
   "calendar.delete": {
     "type": "object",
-    "description": "删除指定的本机或已连接日历。已连接日历要求实例所有者权限并同时删除共享数据。",
+    "description": "将日历移入回收站，30 天内可恢复。服务器日历删除时会撤销共享授权、邀请和只读链接。",
     "properties": {
       "calendarId": {
         "type": "string"
@@ -175,17 +184,17 @@
     "additionalProperties": false
   },
   "widgets.detail": {
-    "description": "列出本机已添加的月历和近期日程组件及选中的日历",
+    "description": "列出本机已添加的月历、近期日程和日程卡片组件，以及各自视图和选中的日历",
     "type": "object",
     "properties": {},
     "required": [],
     "additionalProperties": false
   },
   "widgets.update": {
-    "description": "设置组件日历和范围。月历接受 month/week，近期日程接受 agenda/day；周或日可定位日期，选择今天恢复自动换日。",
+    "description": "设置组件日历和视图。月历接受 month/week，近期日程接受 agenda/day，日程卡片 focus 接受 shift 今日班次、hours 本月工时、countdown 倒计时、quick 快速添加。仅周或日可定位日期，选择今天恢复自动换日。",
     "type": "object",
     "properties": {
-      "view": {"enum":["month","week","agenda","day"]},
+      "view": {"enum":["month","week","agenda","day","shift","hours","countdown","quick"]},
       "date": {"type":"string","pattern":"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
       "widgetId": {
         "type": "integer",
@@ -207,9 +216,13 @@
     "additionalProperties": false
   },
   "sync.detail": {
-    "description": "读取一本本机日历的同步状态、队首冲突及待提交数量",
+    "description": "读取一本本机日历的上次同步成功时间、失败原因和待提交数量。传 seq 查看单条草稿的冲突和 revision，省略时查看队首和整队版本。",
     "type": "object",
     "properties": {
+      "seq": {
+        "type": "integer",
+        "minimum": 1
+      },
       "calendarId": {
         "type": "string",
         "minLength": 1
@@ -235,9 +248,13 @@
     "additionalProperties": false
   },
   "sync.resolve": {
-    "description": "处理已核对版本的冲突。remote 放弃该日历队列中的所有草稿并重建；local 仅重试唯一的冲突改班",
+    "description": "按 seq 和对应 revision 处理一条冲突。remote 仅放弃该草稿，local 重试该条改班。务必指定 seq，旧调用省略 seq 时 remote 会放弃整队，local 仅限唯一草稿。",
     "type": "object",
     "properties": {
+      "seq": {
+        "type": "integer",
+        "minimum": 1
+      },
       "calendarId": {
         "type": "string",
         "minLength": 1
@@ -317,6 +334,28 @@
       "operationId",
       "enabled"
     ],
+    "additionalProperties": false
+  },
+  "calendar.trash": {
+    "type": "object",
+    "description": "按来源查看 30 天内可恢复的日历，local 为本机，server 为当前登录账号。每页 20 条，more 为真时 offset 增加 20。",
+    "properties": {
+      "scope": { "type": "string", "enum": ["local", "server"] },
+      "offset": { "type": "integer", "minimum": 0, "maximum": 2147483647 }
+    },
+    "required": ["scope"],
+    "additionalProperties": false
+  },
+  "calendar.restore": {
+    "type": "object",
+    "description": "用 calendar.trash 返回的 id 作为 target，并提供对应 revision，恢复日历和日程。共享授权、邀请和链接需重新设置。",
+    "properties": {
+      "scope": { "type": "string", "enum": ["local", "server"] },
+      "target": { "type": "string", "minLength": 1 },
+      "revision": { "type": "string", "minLength": 1 },
+      "operationId": { "type": "string", "minLength": 1 }
+    },
+    "required": ["scope", "target", "revision", "operationId"],
     "additionalProperties": false
   }
 }

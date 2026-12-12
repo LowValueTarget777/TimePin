@@ -147,6 +147,27 @@ def exercise_workspace(call, cal):
     assert call("workspace", {"op": "notification.detail"})["digestTime"] == ""
     assert not call("notification.detail")["participantsOnly"]
     assert call("notification.save", {"digestTime": "08:15", "participantsOnly": True})["digestTime"] == "08:15"
+    text = "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nUID:cli-test\nDTSTART;VALUE=DATE:20261202\nSUMMARY:夜班\nEND:VEVENT\nEND:VCALENDAR"
+    assert run("ics.preview", content=text, timeZone="UTC")["batch"]["rows"][0]["event"]["title"] == "夜班"
+    assert "BEGIN:VCALENDAR" in run("ics.export")["content"]
+    fid = run("subscription.add", name="测试", url="https://calendar.invalid/cli.ics", timeZone="UTC")["id"]
+    assert run("subscription.list")["items"][0]["host"] == "calendar.invalid"
+    assert run("subscription.refresh", id=fid, baseVersion=1)["ok"]
+    assert run("subscription.delete", id=fid, baseVersion=2)["ok"]
+    rules = run("automation.list")
+    assert not rules["items"] and rules["destinations"][0]["id"] == "inbox"
+    rule = run("automation.save", id="change", name="班表变更", baseVersion=0, enabled=True, trigger="change", time="20:00", timeZone="Asia/Shanghai", keyword="夜班", participantOnly=False, destination="inbox")
+    assert rule["version"] == 1
+    schedule = {"kind":"work", "zone":"Asia/Shanghai", "start":"22:00", "end":"06:00", "breakMinutes":30}
+    template = run("shift.save", name="夜班", id="night", color="#112233", baseVersion=0, shift=schedule, reminderMinutes=[30])
+    assert run("shift.list")["items"] == [template]
+    run("event.create", eventId="night", event={"title":"夜班", "span":{"kind":"date","start":"2026-11-02","end":"2026-11-03"},"shift":schedule})
+    assert "夜班" in run("automation.log")["items"][0]["summary"]
+    assert run("automation.delete", id="change", baseVersion=1)["ok"]
+    stats = run("shift.stats", start="2026-11-01", end="2026-12-01", holidayDates=["2026-11-02"], standardMinutes=420)
+    assert stats["workMinutes"] == stats["holidayMinutes"] == 450 and stats["overtimeMinutes"] == 30
+    run("shift.delete", id="night", baseVersion=1)
+    assert not run("shift.list")["items"]
     label = run("label.save", name="外勤", color="#115599", baseVersion=0)["id"]
     assert run("label.list")["items"][0]["id"] == label
     memo = run("memo.save", title="未排期", notes="带资料", baseVersion=0)["id"]
@@ -169,6 +190,12 @@ def exercise_workspace(call, cal):
     run("event.create", eventId="rec", event=dict(EVENT, repeat={"frequency":"daily","interval":1}))
     split = run("event.split", eventId="rec", baseVersion=1, on="2026-11-20", cancel=True)
     assert split["record"]["event"]["repeat"]["until"] == "2026-11-19"
+    history = run("event.history", eventId="rec")["items"][0]
+    assert history["record"]["version"] == 1 and history["baseVersion"] == 2
+    run("event.delete", eventId="rec", baseVersion=2)
+    deleted = run("event.trash")["items"][0]
+    restored = run("event.restore", eventId="rec", revision=deleted["seq"], baseVersion=3)
+    assert restored["record"]["version"] == 4 and not run("event.trash")["items"]
 
 
 def exercise(s, password, model_url, apk):
@@ -220,6 +247,12 @@ def exercise(s, password, model_url, apk):
     call("instance.overview")
     call("changes")
     call("manage", {"op": "display.detail"})
+    memory = call("memory.detail")
+    assert memory == {"enabled": False, "version": 0, "text": ""}
+    assert call("memory.update", dict(enabled=True, text="晚班", baseVersion=0))["version"] == 1
+    assert call("memory.detail")["text"] == "晚班"
+    assert call("memory.update", dict(enabled=False, text="", baseVersion=1))["ok"]
+    assert call("memory.detail")["text"] == ""
     prefs = call("display.detail")
     prefs["weekStart"] = "monday"
     assert call("display.update", {"display": prefs})["weekStart"] == "monday"
@@ -248,6 +281,31 @@ def exercise(s, password, model_url, apk):
             "role": "contributor",
         },
     )
+    def cooperate(op, actor="owner", **values):
+        return call(op, {"calendarId":book, **values}, actor=actor)
+    people = cooperate("collab.members")
+    assert {p["id"] for p in people["items"]} == {owner, guest}
+    assert cooperate("availability.share", calendarIds=[book], baseVersion=0)["version"] == 1
+    cooperate("availability.share", "guest", calendarIds=[book], baseVersion=0)
+    assert cooperate("availability.query", memberIds=[owner, guest], date="2027-03-10", timeZone="Asia/Shanghai")["slots"]
+    choice = cooperate("poll.create", title="一起聚餐", dates=["2027-03-10","2027-03-11"])["id"]
+    cooperate("poll.vote", "guest", id=choice, dates=["2027-03-11"])
+    result = cooperate("poll.list")["items"][0]
+    assert result["votes"][0]["userId"] == guest
+    cooperate("poll.close", id=choice, baseVersion=result["version"])
+    for actor, participant, ev_id, start, end in [
+        ("owner",owner,"morning","2027-03-10","2027-03-11"),
+        ("guest",guest,"evening","2027-03-11","2027-03-12"),
+    ]:
+        cooperate("event.create", actor, eventId=ev_id, event={"title": ev_id,
+            "participants":[participant],"span":{"kind":"date","start":start,"end":end},
+            "shift":{"kind":"work","zone":"Asia/Shanghai","start":"08:30","end":"17:00","breakMinutes":30}})
+    cooperate("event.ack", "guest", eventId="morning",baseVersion=1)
+    assert any(p["read"] for p in cooperate("event.readers",eventId="morning")["items"])
+    swap = cooperate("swap.request",eventId="morning",otherEventId="evening",baseVersion=1,otherVersion=1,participantId=guest)
+    assert cooperate("swap.list","guest")["items"][0]["id"] == swap["id"]
+    assert cooperate("swap.respond","guest",id=swap["id"],decision="accept")["ok"]
+    assert cooperate("event.get",eventId="morning")["record"]["event"]["participants"] == [guest]
     invite = call("calendar.invite", {"target": book, "role": "reader"})
     call("calendar.uninvite", {"target": book, "inviteId": invite["id"]})
     call(
@@ -469,6 +527,8 @@ def exercise(s, password, model_url, apk):
         actor="guest",
     )
     call("password", {"old": password, "new": password + "4"})
+    assert not call("instance.backupSchedule")["enabled"]
+    assert call("instance.backupScheduleSave", {"enabled": True, "time": "02:30", "timeZone": "Asia/Shanghai", "retention": 7})["nextAt"]
     call("instance.backupCreate")
     assert call("instance.backups")["backups"]
     call("instance.history")
@@ -488,6 +548,9 @@ def exercise(s, password, model_url, apk):
     call("admin.releaseWithdraw", {"package": package, "code": release["versionCode"]})
     assert call("android.latest", {"package": package})["release"] is None
     call("calendar.delete", {"target": book})
+    retired = call("calendar.trash")["items"][0]
+    assert retired["id"] == book
+    assert call("calendar.restore", {"target": book, "revision": retired["revision"]})["id"] == book
     call("logout")
     call("admin.logout")
     assert not s.routes - s.done, s.routes - s.done

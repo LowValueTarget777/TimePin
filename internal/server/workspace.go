@@ -15,12 +15,23 @@ import (
 )
 
 type workspaceCommand struct {
+	Content, URL                                                     string
+	CalendarIDs, MemberIDs                                           []string
+	Date, OtherEventID, Decision                                     string
+	OtherVersion                                                     int64
+	Trigger, Time, TimeZone, Keyword, Destination                    string
+	Enabled, ParticipantOnly                                         bool
+	Shift                                                            *calendar.Shift
+	ReminderMinutes                                                  []int
+	Start, End, From                                                 string
+	StandardMinutes                                                  int
+	HolidayDates                                                     []string
 	On, FollowingID                                                  string
 	Cancel                                                           bool
 	Event                                                            *calendar.Event
 	Op, CalendarID, OperationID, EventID, ID, LabelID, ParticipantID string
 	Name, Text, Title, Notes, Color, Mime, Data, DigestTime          string
-	BaseVersion, Before                                              int64
+	BaseVersion, Before, Revision                                    int64
 	Dates                                                            []string
 	Span                                                             calendar.Span
 	Joined, ParticipantsOnly                                         bool
@@ -53,11 +64,11 @@ func (a *App) workspace(_ http.ResponseWriter, r *http.Request) (any, error) {
 		if expected := r.Header.Get("X-TimePin-User"); expected != "" && expected != s.user.ID {
 			return nil, problem{409, "账号已切换，请重新打开日历"}
 		}
-		return workspaceExecute(r.Context(), tx, s, raw)
+		return a.workspaceExecute(r.Context(), tx, s, raw)
 	})
 }
 
-func workspaceExecute(ctx context.Context, tx *sql.Tx, s access, raw json.RawMessage) (any, error) {
+func (a *App) workspaceExecute(ctx context.Context, tx *sql.Tx, s access, raw json.RawMessage) (any, error) {
 	var w workspaceCommand
 	if err := json.Unmarshal(raw, &w); err != nil {
 		return nil, invalid("协作参数格式有误")
@@ -81,11 +92,11 @@ func workspaceExecute(ctx context.Context, tx *sql.Tx, s access, raw json.RawMes
 			return nil, err
 		}
 		switch w.Op {
-		case "label.save", "label.delete":
+		case "shift.save", "shift.delete", "label.save", "label.delete":
 			if rank(c.Role) < 3 {
 				return nil, denied
 			}
-		case "event.copy", "event.split", "memo.save", "memo.delete", "memo.schedule":
+		case "event.trash", "event.history", "event.restore", "event.copy", "event.split", "memo.save", "memo.delete", "memo.schedule":
 			if rank(c.Role) < 2 {
 				return nil, denied
 			}
@@ -96,6 +107,52 @@ func workspaceExecute(ctx context.Context, tx *sql.Tx, s access, raw json.RawMes
 				return nil, denied
 			}
 		}
+	}
+	if w.Op == "ics.export" {
+		return exportICS(tx, c.ID)
+	}
+	if w.Op == "ics.preview" {
+		if rank(c.Role) < 2 {
+			return nil, denied
+		}
+		b, err := parseCalendarFile(w.Content, w.TimeZone, "ics", c.ID)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"batch": b}, nil
+	}
+	if strings.HasPrefix(w.Op, "subscription.") {
+		if s.target != "" || rank(c.Role) < 2 {
+			return nil, denied
+		}
+		if w.Op == "subscription.list" {
+			return feedOperation(tx, s.user.ID, w)
+		}
+	}
+	if isCollaboration(w.Op) {
+		if s.target != "" {
+			return nil, denied
+		}
+		if w.OperationID == "" {
+			return collaboration(tx, s.user.ID, w)
+		}
+	}
+	if strings.HasPrefix(w.Op, "automation.") {
+		if s.target != "" {
+			return nil, denied
+		}
+		if w.OperationID == "" {
+			return a.readAutomation(tx, s.user.ID, w)
+		}
+	}
+	if w.Op == "shift.stats" {
+		return shiftStats(ctx, tx, c, w)
+	}
+	if w.Op == "shift.list" {
+		return listTemplates(tx, w)
+	}
+	if w.Op == "event.trash" || w.Op == "event.history" {
+		return eventVersions(tx, c, s.user.ID, w)
 	}
 	if w.OperationID == "" {
 		return workspaceRead(tx, s.user.ID, w)
@@ -127,7 +184,7 @@ func workspaceExecute(ctx context.Context, tx *sql.Tx, s access, raw json.RawMes
 			}
 		}
 	}
-	if w.Op == "event.split" {
+	if w.Op == "event.restore" || w.Op == "event.split" {
 		r, err := workspaceEventIncludingDeleted(tx, c.ID, w.EventID)
 		if err != nil {
 			return nil, err
@@ -166,7 +223,17 @@ func workspaceExecute(ctx context.Context, tx *sql.Tx, s access, raw json.RawMes
 	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	result, err := workspaceWrite(ctx, tx, c, s.user, w)
+	defer a.wakeAutomations()
+	var result any
+	if isCollaboration(w.Op) {
+		result, err = collaboration(tx, s.user.ID, w)
+	} else if strings.HasPrefix(w.Op, "subscription.") {
+		result, err = feedOperation(tx, s.user.ID, w)
+	} else if strings.HasPrefix(w.Op, "automation.") {
+		result, err = a.writeAutomation(tx, s.user.ID, w)
+	} else {
+		result, err = workspaceWrite(ctx, tx, c, s.user, w)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -182,8 +249,8 @@ func isWorkspaceMutation(op string) bool {
 	t, ok := contract.Find(op)
 	return ok && t.Route == "workspace" && !workspaceReadTool(op)
 }
-func workspaceJSON(ctx context.Context, tx *sql.Tx, u viewer, raw json.RawMessage) (json.RawMessage, error) {
-	value, err := workspaceExecute(ctx, tx, access{user: u}, raw)
+func (a *App) workspaceJSON(ctx context.Context, tx *sql.Tx, u viewer, raw json.RawMessage) (json.RawMessage, error) {
+	value, err := a.workspaceExecute(ctx, tx, access{user: u}, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -202,10 +269,17 @@ func workspaceRead(tx *sql.Tx, user string, w workspaceCommand) (any, error) {
 	case "notification.detail":
 		return notificationPreferences(tx, user)
 	case "event.search":
+		from, order := "workspace_search", "seq"
 		filter := ""
 		args := []any{w.CalendarID, w.Before}
 		if w.Text != "" {
-			filter += " AND instr(terms,lower(?))>0"
+			if query := searchTrigrams(w.Text); query != "" {
+				from = "workspace_tri CROSS JOIN workspace_search ON workspace_search.seq=workspace_tri.rowid"
+				order = "workspace_tri.rowid"
+				filter += " AND workspace_tri MATCH ?"
+				args = append(args, query)
+			}
+			filter += " AND instr(workspace_search.terms,lower(?))>0"
 			args = append(args, w.Text)
 		}
 		if w.LabelID != "" {
@@ -218,7 +292,7 @@ func workspaceRead(tx *sql.Tx, user string, w workspaceCommand) (any, error) {
 		}
 		// Limit matching event keys before fetching full records with potentially lengthy notes.
 		rows, err = consoleRows(tx, `WITH hits AS MATERIALIZED (
-  SELECT seq,calendar_id,event_id FROM workspace_search WHERE calendar_id=? AND live=1 AND seq<? `+filter+` ORDER BY seq DESC LIMIT 51)
+  SELECT seq,calendar_id,event_id FROM `+from+` WHERE calendar_id=? AND live=1 AND `+order+`<? `+filter+` ORDER BY `+order+` DESC LIMIT 51)
   SELECT hits.seq,e.record FROM hits JOIN events e USING(calendar_id,event_id) ORDER BY hits.seq DESC`, args...)
 	case "label.list":
 		rows, err = consoleRows(tx, "SELECT seq,id,name,color,version FROM calendar_labels WHERE calendar_id=? AND version>0 AND seq<? ORDER BY seq DESC LIMIT 51", w.CalendarID, w.Before)
@@ -291,4 +365,29 @@ func workspaceEventIncludingDeleted(tx *sql.Tx, cal, eventID string) (calendar.R
 	}
 	err = json.Unmarshal(data, &r)
 	return r, err
+}
+
+// SQLite lower() folds only ASCII. Keep exactly the same normalization as
+// workspace_search. Use bounded literal trigrams without FTS query syntax.
+func searchTrigrams(text string) string {
+	if strings.ContainsRune(text, 0) {
+		return ""
+	}
+	r := []rune(text)
+	if len(r) < 3 {
+		return ""
+	}
+	for i, v := range r {
+		if v >= 'A' && v <= 'Z' {
+			r[i] = v + 32
+		}
+	}
+	chunks := []string{}
+	for _, i := range []int{len(r) - 3, 0, (len(r) - 3) / 2} {
+		s := "\"" + strings.ReplaceAll(string(r[i:i+3]), "\"", "\"\"") + "\""
+		if len(chunks) == 0 || chunks[0] != s && chunks[len(chunks)-1] != s {
+			chunks = append(chunks, s)
+		}
+	}
+	return strings.Join(chunks, " AND ")
 }

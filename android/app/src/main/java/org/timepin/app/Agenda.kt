@@ -134,7 +134,8 @@ fun normalize(raw: JSONObject): JSONObject {
     require(
         e.keys().asSequence().all {
             it in setOf("title", "span", "color", "participants", "repeat", "exceptions", "location",
-                "url", "notes", "labelId", "checklist", "countdown", "pinned", "reminderMinutes","detailsVersion")
+                "url", "notes", "labelId", "checklist", "countdown", "pinned", "reminderMinutes","detailsVersion",
+                "shift", "shiftVersion")
         }
     )
     require(
@@ -145,6 +146,11 @@ fun normalize(raw: JSONObject): JSONObject {
     }
     val span = Span.read(e.getJSONObject("span"))
     checkPlannerFields(e)
+    if (e.has("shiftVersion")) require(e.get("shiftVersion") == 1)
+    if (e.has("shift")) {
+        require(span.isShiftDay()) { "班次必须是单日全天日程" }
+        checkShift(e.getJSONObject("shift"))
+    }
     e.put("span", span.json())
     if (e.has("color")) {
         val c = e.getString("color")
@@ -171,7 +177,11 @@ fun normalize(raw: JSONObject): JSONObject {
                 span.on(d) != null
         )
         require(ex.optBoolean("cancel") xor ex.has("move"))
-        ex.optJSONObject("move")?.let { ex.put("move", Span.read(it).json()) }
+        ex.optJSONObject("move")?.let {
+            val move = Span.read(it)
+            if (e.has("shift")) require(move.isShiftDay()) { "班次改期须保留单日全天日程" }
+            ex.put("move", move.json())
+        }
     }
     if (exceptions.isEmpty()) e.remove("exceptions") else e.put("exceptions", JSONArray(exceptions))
     return e
@@ -192,6 +202,7 @@ data class Slot(
     val pinned: Boolean = false,
     val labelId: String = "",
     val countdown: Boolean = false,
+    val shift: JSONObject? = null,
 ) {
     val colorArgb: Int get() = android.graphics.Color.parseColor(color)
 
@@ -209,6 +220,7 @@ data class Slot(
             "pinned" to pinned.takeIf { it },
             "labelId" to labelId.ifBlank { null },
             "countdown" to countdown.takeIf { it },
+            "shift" to shift,
         )
 }
 
@@ -235,6 +247,7 @@ fun Store.visitAgenda(
     to: LocalDate,
     zone: ZoneId,
     participant: String = "",
+    accept: (JSONObject) -> Boolean = { true },
     visit: (Slot) -> Unit,
 ) {
     require(to.toEpochDay() - from.toEpochDay() in 1..366)
@@ -249,6 +262,7 @@ fun Store.visitAgenda(
         val book = calendars.getValue(row.cal)
         val rec = JSONObject(row.json)
         val e = rec.getJSONObject("event")
+        if (!accept(e)) continue
         if (participant.isNotEmpty() && participant !in e.array("participants").strings()) continue
         val base = Span.read(e.getJSONObject("span"))
         val leads = e.optJSONArray("reminderMinutes")?.let { values -> (0 until values.length()).map(values::getInt) }
@@ -272,6 +286,7 @@ fun Store.visitAgenda(
                         pinned = e.optBoolean("pinned"),
                         labelId = e.optString("labelId"),
                         countdown = e.optBoolean("countdown"),
+                        shift = e.optJSONObject("shift"),
                     )
                 )
             }

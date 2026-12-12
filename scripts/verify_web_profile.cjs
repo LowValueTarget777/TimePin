@@ -2,7 +2,7 @@ async page => {
   const base = new URL(page.url());
   if (!["127.0.0.1", "localhost"].includes(base.hostname)) throw Error("请使用开放注册的回环测试实例");
   const login = "profile-" + Date.now();
-  const password = "qa-profile-only-1234";
+  const password = "qa-" + login;
   const registered = await page.request.post(base.origin + "/api/v1/register", {data: {name: login, password}});
   if (!registered.ok()) throw Error("测试账号未注册");
   await page.goto(base.origin);

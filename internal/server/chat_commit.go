@@ -21,6 +21,18 @@ func (a *App) finishTurn(ctx context.Context, r *http.Request, t turn, op string
 		if cached, e := t.cached(tx); e != nil || cached != nil {
 			return cached, e
 		}
+		if op == "availability.share" {
+			// Replacing an entire list may also remove sources omitted by the model.
+			current, err := availability(tx, u.ID, workspaceCommand{Op: "collab.members", CalendarID: c.ID})
+			if err != nil {
+				return nil, err
+			}
+			for _, id := range current.(map[string]any)["calendarIds"].([]string) {
+				if _, ok := t.scope.book(id); !ok {
+					return nil, denied
+				}
+			}
+		}
 		response := chatReply{OperationID: t.input.OperationID, Status: "completed", Text: text, Op: op}
 		var pending []byte
 		switch {
@@ -87,7 +99,7 @@ func (a *App) finishTurn(ctx context.Context, r *http.Request, t turn, op string
 				response.Status = "confirmation"
 				response.Proposal = pending
 			}
-		case isWorkspaceMutation(op) || len(t.scope) > 1 && op != "calendar.detail" && op != "import.preview" && op != "import.undoPreview":
+		case isWorkspaceMutation(op) || (len(t.scope) > 1 || t.input.ConfirmWrites) && op != "calendar.detail" && op != "import.preview" && op != "import.undoPreview":
 			pending = command
 			response.Status, response.Proposal = "confirmation", pending
 			response.Text = "请确认对「" + c.Name + "」的操作。"
@@ -176,7 +188,7 @@ func (a *App) confirm(w http.ResponseWriter, r *http.Request) (any, error) {
 		}
 		var result json.RawMessage
 		if isWorkspaceMutation(proposal.Op) {
-			result, e = workspaceJSON(r.Context(), tx, u, pending)
+			result, e = a.workspaceJSON(r.Context(), tx, u, pending)
 		} else if strings.HasPrefix(proposal.Op, "calendar.") || proposal.Op == "display.update" {
 			v, err := a.scopedManage(tx, access{user: u}, proposal)
 			if err != nil {

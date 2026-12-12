@@ -49,7 +49,7 @@ Web、安卓和具有个人会话的 JSON CLI、MCP 可操作本人资料。日�
 | `group.transfer` | `target,subject` | 组管理员选择现有成员的账号名作为接任者，将自己改为普通成员 |
 | `calendar.create` | `name,color`，可选 `team` | 默认归当前个人；指定组编号时要求该组管理员；返回 `{id}` |
 | `calendar.publish` | `operationId,target,name,color,records` | 已登录的个人创建新日历。保留本机编号、事件版本与来源基准，返回 `{id,count}`。请求结构和重试见[发布契约](./sync.md#发布本机日历)。 |
-| `calendar.delete` | `target,operationId` | 个人所有者或归属团组的管理员永久删除整本日历。事务清理事件、共享、单本令牌、邀请与导入记录；返回 `{"ok":true}`。同一账号会话可重试原编号。 |
+| `calendar.delete` | `target,operationId` | 个人所有者或归属团组的管理员将整本日历移入回收站。即刻撤销直接授权、分享链接、单本令牌和邀请，保留内容与导入记录 30 天。返回 `{"ok":true}`。同一账号会话可重试原编号。 |
 | `calendar.update` | `target,name,color` | 日历管理者改名称及默认颜色，颜色格式为 `#RRGGBB` |
 | `calendar.detail` | `target` | 日历管理者读取单独授权 `members[{id,name,kind,role}]`、待接受邀请 `invites[{id,role,expires}]` 和当前 `shareToken`；到期时间为 Unix 秒 |
 | `calendar.grant` | `target,subjectKind,subject,role` | 日历管理者授权或移除指定对象；`user` 对应账号名，`group` 对应团组编号。给组新授权时要求操作者属于该组 |
@@ -111,6 +111,10 @@ Web 助手的回车模式为客户端输入偏好，按当前浏览器和账号�
 | `instance.groupCreate / groupRename / groupMember` | 指定首位管理员建组、改组名或维护成员角色。更改保留至少一位团组管理员。 |
 | `instance.calendarCreate / calendarUpdate / calendarGrant` | 为个人或团组创建日历、修改名称与颜色、调整直接授权。个人用账号名，团组用编号。继承的角色由账号或团组归属决定。 |
 | `instance.backupCreate / backups` | 在服务器数据库旁的 backups 目录按需生成独立 SQLite 文件，通过 quick_check 后登记。返回 file、at、bytes。backups 用 offset 分页读取已创建的记录。文件仅由主机管理员取用，部署者另行保存配置与软件。 |
+| `instance.backupSchedule` | 无参数。返回实例自动备份计划及执行状态。时间戳均为 Unix 秒。只有后台会话能查。 |
+| `instance.backupScheduleSave` | 提交 `operationId`、布尔值 `enabled`、每天的 `time`（HH:MM）、IANA 时区 `timeZone` 和要保留的自动备份 `retention`（1–365 份）。返回已保存的计划及状态。备份执行中返回 409，稍后可用原编号重试。 |
+
+备份计划的 `nextAt` 是下次执行或重试时间，关闭时为 0。`lastAt` 是上次尝试的时间，首次执行前为 0。`lastError` 是上次失败的摘要，成功时为空。`lastFile` 是最近成功的自动备份文件名。服务器按指定时区执行，失败后 15 分钟重试。详情见[自动备份操作说明](../../docs/backup-schedule.md)。
 
 成员可在个人登录页选择「使用恢复码」，或向 POST `/api/v1/recover` 提交 name、token、password。成功后需要用新密码登录，旧会话和日历令牌失效。停用账号、正常改密与撤销恢复码均使未用的旧码失效。
 
@@ -189,3 +193,74 @@ Web 助手默认勾选账号可访问的全部日历，包括在月历上隐藏�
 `event.split` 处理重复日程的「本次及以后」。传 `calendarId,eventId,operationId,baseVersion,on`，其中 `on` 是原规则的发生日，即使该次已改期也使用原日期。修改后段传完整 `event`，取消后段传 `cancel:true`，两者选其一。可用 `followingId` 指定独立后段编号以便离线后继续编辑。修改首个发生日时沿用原编号，否则旧段截止于 `on` 前一天，新段起止与截止日取自提交内容。更早和更晚的例外分别留在对应一段，以相同的原日期标识；新规则无法容纳既有后续例外时整项返回 409。回执包括 `record` 和可选的 `following`。该操作要求具备编辑原系列的权限。
 
 为支持断网复制后继续编辑，`event.copy` 的新编号为 `copy-` 加 SHA-256 前 20 字节的小写十六进制。摘要输入按顺序将日历编号、服务器成员编号、操作编号和目标日期的 UTF-8 字节以单个 NUL 分隔。源事件版本过期、目标日没有对应墙上时刻或任何一项无效时整批回滚。
+
+## 回收站和版本回看
+
+服务端从 SQLite v14 开始记录变更前的内容。所有时间为 Unix 秒，窗口为 30 天。回收站仅提供恢复入口。同步删除标记、操作回执、备份各有独立生命周期。
+
+| 路径 | 操作 | 入参和结果 |
+|---|---|---|
+| manage | `calendar.trash` | 仅成员会话。可选 `offset` 从 0 开始。返回 `items[{id,name,color,team,deletedAt,revision,events}]` 和 `more`。每页最多 20 本。 |
+| manage | `calendar.restore` | 本人所有或当前任团组管理员。传 `target,revision,operationId`。成功返回 `ok,id`。保留原编号和同步位置，原直接授权、邀请、链接和单本令牌不恢复。 |
+| workspace | `event.trash` | 传 `calendarId`。返回可恢复日程 `items[{seq,at,actor,record,baseVersion}]`、`more,nextBefore`。每页最多 20 条，续页传 `before`。 |
+| workspace | `event.history` | 另传 `eventId`。按变更前版本从新到旧列出。格式同上。 |
+| workspace | `event.restore` | 传 `calendarId,eventId,revision,baseVersion,operationId`。revision 取历史条目的整数 seq。恢复生成新版本并返回 `ok,record`。 |
+
+日程三个操作要求投稿者本人创建，或有编辑、管理权限。令牌不能突破当前角色。列表的 baseVersion 是当前版本，取错版本会返回 409。恢复不会更改原创建者和添加顺序，会作为手动改动受后续导入保护。
+
+## 排班
+
+下列操作通过 POST workspace 提交。模板按日历归属，列表和统计要求读取权限，维护模板至少需要编辑权限。日程使用模板内容的快照。删除模板返回 `{"ok":true}`，保留旧日程，旧模板编号不再复用。
+
+- `shift.list` 接受 calendarId 与可选 before，返回 items、more 和 nextBefore，每页至多 50 条，按创建序号倒序。
+- `shift.save` 接受 calendarId、id、operationId、baseVersion、name、color、shift 和 reminderMinutes。创建时版本为 0。返回 id、seq、version 与班次内容。休息班使用空提醒数组。
+- `shift.delete` 接受 calendarId、id、operationId 和 baseVersion。过期版本返回 409。
+- `shift.stats` 接受 calendarId、start、end，可选 from、holidayDates、standardMinutes。区间左闭右开，最多 366 天。from 默认为 start，位于区间内。holidayDates 是调用者按地区解析的节假日日期列表。按上班日合并工时，每天超过标准值的部分计入加班，缺省 480 分钟。返回 workMinutes、overtimeMinutes、holidayMinutes、workDays、restDays、nightShifts 和 daysUntilRest。只统计带班次的事件，同日有工作则不算休息。区间内找不到下次休息时返回 -1。
+
+## 自动化中心
+
+四项命令均由 POST workspace 处理。限登录成员会话，要求当前日历可读，只能管理本人规则。撤权、禁用账号或删除日历会清理对应订阅。每本日历每人最多 20 条规则。API 令牌不能配置对外通知。
+
+- `automation.list` 传 calendarId，返回 items 和 destinations。目标仅含 id 和 name。内建 inbox 只写站内记录。
+- `automation.save` 传 calendarId、id、operationId、baseVersion、name、enabled、trigger、time、timeZone、keyword、participantOnly、destination。新建版本为 0，返回完整规则和 nextAt 秒数。修改规则取消之前尚未投递的通知。
+- `automation.delete` 传 calendarId、id、operationId、baseVersion。返回 ok，清除该规则的记录与待投递通知。已发送的外部通知无法撤回。
+- `automation.log` 传 calendarId 和可选 before，按 seq 降序读取，每页最多 20 条。items 包含 seq、at、ruleId、name、summary、status、attempts。按 more 和 nextBefore 翻页。状态为 pending、sent 或 failed。实例只保留最近约一万条已结束的任务。
+
+change 按操作批次合并，最多展示三项及总数。tomorrow、rest、streak 每天在指定时区和时间执行，分别检查明日日程、明天是否只有休息班及截至当天是否连续六天有工作班。weekly 每周日汇总最近七个自然日的工作天数和实际工时。只看本人参加时，参与人数组必须包含当前用户编号。keyword 留空表示不限标题。
+
+## 0.20 协作中心
+
+以下操作使用 POST /api/v1/workspace。仅限当前成员会话，需实时可读，日历令牌、后台及访客不可代答。写入带 operationId 重试。日期按指定时区的民用日期解释。
+
+0.20 workspace 仅当前登录成员会话+日历可读，公共参数 calendarId，写必填 operationId。collab.members=>{items:[{id,name,sharing}],calendarIds:[我的忙闲来源编号],version:我配置的版本默认0}
+
+availability.share {calendarIds:[来源日历id],baseVersion} => {ok:true,version}，空数组取消
+
+availability.query {date:YYYY-MM-DD,timeZone,memberIds:[成员ID]} => {slots:[{start:"09:00",end:"10:00"}]} 共同空闲合并半小时段，只返回共同空闲，不泄露来源
+
+poll.create {title,dates:[YYYY-MM-DD]}=>{id}，poll.list {before?}=>{items:[{id,seq,title,creatorId,dates,closed,version,votes:[{userId,dates}]}],more,nextBefore}，poll.vote {id,dates:[]}=>{ok:true} 多选，空撤票，poll.close {id,baseVersion}=>{ok:true} 发起人关闭
+
+swap.request {eventId,baseVersion,otherEventId,otherVersion,participantId:对方ID}=>{id}，两条同本、非重复工作班，第一条参与人有自己，第二条有对方，双方都能编辑各自班次且不在对方班次参与人中。swap.list {before?} =>{items:[{id,seq,eventId,otherEventId,requesterId,participantId,title,otherTitle,day,otherDay,status}],more,nextBefore}，swap.respond {id,decision:"accept"/"decline"/"cancel"}=>{ok:true}，status=pending/accepted/declined/canceled。event.ack {eventId,baseVersion}=>{ok:true}
+
+event.readers {eventId}=>{items:[{id,name,read:boolean}],version}。
+
+每次替换忙闲配置前先读取当前版本。失去授权路径会撤销相应来源。非本人只能看到是否已开启。参与人变更与换班均保留原创建人，客户端在接受后重新拉取两个版本，已读只对确认的版本有效。
+
+## 日历文件和个人订阅
+
+0.21 workspace 所有操作带 calendarId，新写操作必传 operationId。
+ics.preview {content:ICS原文, timeZone:IANA或UTC} => {batch:{source:"ics",rows:[{event,externalId}]}} 解析后调用现有 import.preview 再预览，确认后复用 import.commit 和撤销，最大 1 MiB 5000 条。externalId 为 "uid-" + UID原始字符串UTF-8的SHA256前16字节小写hex。导出 UID=记录ID+"@timepin"。
+ics.export {} => {content:ICS,count:条数} 导出整本含例外最多5000条。两个ICS操作支持日历令牌。
+订阅仅成员个人账号，需要能添加事件。subscription.add {name,url,timeZone} => {id} 用户主动输入公开 https:// 地址，禁止私网和重定向，服务器保存后在一分钟内开始拉取且每6小时更新；离线时后台重试，不删除消失的事件；同一日历同一网址同一账号只可订阅一次。
+subscription.list {} => {items:[{id,name,host,timeZone,lastAt:unix秒(0未拉取),nextAt:unix秒,error:空成功或提示,version:int}]}，私有 URL 不回显。subscription.refresh / subscription.delete {id,baseVersion} => {ok:true} refresh 只是触发在下次调度时更新。取消保留日程。
+CalDAV 地址 /dav/ 建议引导使用系统客户端，Basic 用户名 timepin 密码为日历接口令牌。
+
+`ics.preview` 需要投稿或更高权限。导入支持 UTF-8、折行文本、全天和定时事件、显式时区及 UTC、按天/周/月/年重复、次数或截止日、每月第几个星期、排除日及改期。复杂多日规则和无法表示的例外需拆开。导出省略内部成员、标签、讨论与文件，保留班次和清单等 TimePin 扩展。原 DAV 事件优先使用原 UID。整本导出上限 5000 项和 16 MiB。不能把导出作为完整服务器备份。
+
+订阅以成员和原地址确定来源，最多每人 20 项。仅会话可用。服务端保留地址供定期拉取，建议保护数据库和备份目录。停用账号或失去写权限会清除任务。日历令牌可配合 [CalDAV](./caldav.md) 单独使用。
+
+## 对话偏好和确认
+
+登录成员在 POST /api/v1/manage 调用 `memory.detail`，取得 enabled、text 和 version（初始 false、空串、0）。`memory.update` 提交 enabled、text（最多 1000 字）、baseVersion、operationId，返回 ok 和新 version。版本不符返回 409，关闭时清除文字。管理后台、日历令牌和模型工具没有个人偏好管理权限。
+
+POST /api/v1/ai/chat 可指定 `confirmWrites: true`，单本写入也走 proposal 和 /ai/confirm。新客户端使用此模式，实例偏好已开启时服务端也强制确认。未传此项且未开启偏好的旧调用保留原语义。每轮最多附带八条历史，切换账号、模型或选区要重新开始。个人模型由对应客户端带入本人授权的偏好。命令、对话与确认接口可带 X-TimePin-User 防止跨页换号。

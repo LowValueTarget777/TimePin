@@ -139,7 +139,9 @@ internal fun MainActivity.accountPage(): View {
         options.addView(settingRow("发现局域网服务器", R.drawable.ic_server, green) { findServer() })
     } else {
         options.addView(settingRow("连接地址", R.drawable.ic_server, green) { connectToServer(a.endpoint) })
-        options.addView(settingRow("立即同步", R.drawable.ic_sync, green) { syncNow(a) })
+        val health = SyncHealth.read(this, a)
+        options.addView(settingRow(health.retryLabel(), R.drawable.ic_sync, green) { syncNow(a) })
+        options.addView(text(health.label(), 13, muted).apply { setPadding(dp(16), 0, dp(16), dp(9)) })
         options.addView(
             settingRow("待提交与冲突", R.drawable.ic_clock, groupInk(SettingGroup.CONNECTION)) {
                 pendingScreen()
@@ -149,9 +151,12 @@ internal fun MainActivity.accountPage(): View {
     return body
 }
 
+private fun SyncHealth.retryLabel() = if (lastError.isEmpty()) "立即同步" else "重试同步"
+
 private fun MainActivity.syncNow(a: Account) {
-    work(Store.net, { Sync(this, db, a).all() }) {
-        message("同步完成")
+    work(Store.net, { runCatching { Sync(this, db, a).all() } }) { result ->
+        if (Account.read(this) != a) return@work
+        message(if (result.isSuccess) "同步完成" else SyncHealth.read(this, a).lastError.ifEmpty { "同步中断，请重试" })
         reload()
     }
 }
@@ -217,7 +222,9 @@ private fun MainActivity.accountActions(a: Account) {
                     reload()
                 }
             }
-        option("立即同步", R.drawable.ic_sync) { syncNow(a) }
+        val health = SyncHealth.read(this, a)
+        option(health.retryLabel(), R.drawable.ic_sync) { syncNow(a) }
+        box.addView(text(health.label(), 13, muted))
         option("重新登录", R.drawable.ic_profile) { authenticationPage(a.endpoint, a) }
         option("待提交与冲突", R.drawable.ic_clock) { pendingScreen() }
         option("退出实例账号", R.drawable.ic_exit) {

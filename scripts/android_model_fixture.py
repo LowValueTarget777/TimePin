@@ -1,19 +1,56 @@
 """Deterministic Chat Completions tool-call fixture for the Android acceptance suite."""
 
 import argparse
+import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import re
 import time
 
 
+def image_response(parts):
+    """Return one candidate for the reference day. No OCR or external requests."""
+    picture = next(part["image_url"]["url"] for part in parts if part["type"] == "image_url")
+    if not picture.startswith(("data:image/jpeg;base64,", "data:image/png;base64,")):
+        raise ValueError("the test image must be inline")
+    instruction = next(part["text"] for part in parts if part["type"] == "text")
+    match = re.search(r"\b\d{4}-\d{2}-\d{2}\b", instruction)
+    if not match:
+        raise ValueError("missing reference date")
+    start = datetime.date.fromisoformat(match[0])
+    span = {"kind": "date", "start": str(start), "end": str(start + datetime.timedelta(days=1))}
+    return {"role": "assistant", "content": json.dumps({"events": [{"title": "早班", "span": span}]})}
+
+
 class Handler(BaseHTTPRequestHandler):
-    def do_POST(self):
-        if self.path != "/chat/completions":
+    def do_GET(self):
+        if self.path != "/healthz":
             self.send_error(404)
             return
-        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.send_response(204)
+        self.end_headers()
+
+    def do_POST(self):
+        if self.path not in ("/chat/completions", "/v1/chat/completions"):
+            self.send_error(404)
+            return
+        size = int(self.headers.get("Content-Length", "0"))
+        if not 0 < size <= 8 << 20:
+            self.send_error(413)
+            return
+        try:
+            request = json.loads(self.rfile.read(size))
+            message = self.answer(request)
+        except (AssertionError, IndexError, KeyError, StopIteration, TypeError, ValueError):
+            self.send_error(400, "Unexpected QA request")
+            return
+        self.respond(message, request.get("stream"))
+
+    def answer(self, request):
         last = request["messages"][-1]
         prompt = next(x["content"] for x in reversed(request["messages"]) if x["role"] == "user")
+        if isinstance(prompt, list):
+            return image_response(prompt)
         if prompt.startswith("接受测试邀请"):
             assert "[本次邀请]" in prompt
             message = self.call("invite_accept", {})
@@ -63,7 +100,10 @@ class Handler(BaseHTTPRequestHandler):
                     )
             else:
                 message = self.call("event_get", {"eventId": "shift-qa"})
-        if request.get("stream"):
+        return message
+
+    def respond(self, message, stream):
+        if stream:
             self.send_response(200)
             self.send_header("Content-Type","text/event-stream")
             self.end_headers()
@@ -85,7 +125,8 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(b"data: [DONE]\n\n")
             return
         data = json.dumps(
-            {"choices": [{"message": message}]}, ensure_ascii=False
+            {"choices": [{"message": message, "finish_reason": "tool_calls" if message.get("tool_calls") else "stop"}]},
+            ensure_ascii=False
         ).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -111,8 +152,14 @@ class Handler(BaseHTTPRequestHandler):
         }
 
 
-if __name__ == "__main__":
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=28472)
     args = parser.parse_args()
-    ThreadingHTTPServer(("127.0.0.1", args.port), Handler).serve_forever()
+    with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
+        print(f"TimePin QA model http://127.0.0.1:{server.server_port}", flush=True)
+        server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

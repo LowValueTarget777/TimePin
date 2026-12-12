@@ -133,6 +133,7 @@ internal class MonthGrid(
             app.text("", (options.fontSize - 5).coerceAtLeast(9), app.muted).apply {
                 gravity = Gravity.CENTER
                 isSingleLine = true
+                includeFontPadding = false
                 ellipsize = TextUtils.TruncateAt.END
             }
 
@@ -167,7 +168,11 @@ internal class MonthGrid(
             val gap=app.dp(1)
             val preferred=app.dp(options.fontSize+4)
             val minimum=app.dp(options.fontSize)
-            val shown=minOf(chips.size,(available.coerceAtLeast(0)/(minimum+gap)))
+            // Keep at least one chip when the auto-sized single line fits.
+            // Extra rows still use the normal minimum, with +N for overflow.
+            val compact = app.dp(maxOf(12, options.fontSize - 3)) + gap
+            val capacity = if (available >= compact) maxOf(1, available / (minimum + gap)) else 0
+            val shown = minOf(chips.size, capacity)
             val chipHeight=if(shown==0) minimum else minOf(preferred,available/shown-gap)
             for((index,chip) in chips.withIndex()) {
                 chip.visibility=if(index<shown) VISIBLE else GONE

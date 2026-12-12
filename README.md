@@ -2,11 +2,20 @@
 
 TimePin 由 LowValueTarget 开发，项目原创代码和文档采用 [MIT 许可证](./LICENSE)。随软件分发的库、节假日数据及构建工具有各自的[第三方许可声明](./THIRD_PARTY_NOTICES.md)。
 
-[0.16.0 功能说明](./docs/releases/0.16.0.md) · [安卓安装与更新](./docs/android.md#安装与构建)
+[1.0.0 功能说明](./docs/releases/1.0.0.md) · [自动备份](./docs/backup-schedule.md) · [安卓安装与更新](./docs/android.md#安装与构建)
 
 TimePin 是给家庭和小团队使用的自部署共享日历。一个 Go 进程提供中文 Web 界面和 HTTP API，数据保存在 SQLite 中。可以叠加多本日历、给事件选颜色、安排跨午夜夜班、修改重复日程中的某一次，或批量导入结构化班表。
 
-安卓 App 可直接离线使用，桌面月历和近七天组件各自选择日历。登录服务器后，手机自动上传本机日历和已授权读取的系统日历，并接收账号可访问的日历与后续变化。安装、系统日历导入、日程提醒和模型配置见 [安卓使用与真机验收](./docs/android.md)。
+安卓 App 可直接离线使用，桌面月历、近期日程和[日程卡片](./docs/widgets.md)可各自选择日历。登录服务器后，手机自动上传本机日历和已授权读取的系统日历，并接收账号可访问的日历与后续变化。安装、系统日历导入、日程提醒和模型配置见 [安卓使用与真机验收](./docs/android.md)。
+
+## 1.0 常用功能
+
+- 排班时，可以先[设置班次与循环](./docs/releases/0.18.0.md)，再按实际开始和结束时间算工时。成员可[查共同空闲、投票或换班](./docs/releases/0.20.0.md)。
+- 误删或改错时，可以用[回收站、版本恢复和离线草稿](./docs/releases/0.17.0.md)。整本日历恢复后请重新核对共享对象。
+- 在[自动化中心](./docs/releases/0.19.0.md)订阅改班通知。第三方工具可用 [HTTP](./docs/http-api-guide.md)、[CLI](./docs/cli-guide.md)、MCP、[CalDAV](./contract/v1/caldav.md) 或 [ICS 文件和订阅](./docs/releases/0.21.0.md)。
+- [日历助手](./docs/releases/0.22.0.md)支持语音草稿和自选偏好。手动操作、文件导入和定时规则不需要模型。
+
+升级前请查看[兼容性和验收记录](./docs/releases/1.0.0.md)。开发时可用[浏览器回归说明](./docs/web-acceptance.md)启动独立测试实例。
 
 ## 日历服务器、Web 和安卓
 

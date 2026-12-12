@@ -58,6 +58,36 @@ var schemaV12 string
 //go:embed v13.sql
 var schemaV13 string
 
+//go:embed v14.sql
+var schemaV14 string
+
+//go:embed v15.sql
+var schemaV15 string
+
+//go:embed v16.sql
+var schemaV16 string
+
+//go:embed v20.sql
+var schemaV20 string
+
+//go:embed v19.sql
+var schemaV19 string
+
+//go:embed v18.sql
+var schemaV18 string
+
+//go:embed dav.sql
+var davSchema string
+
+//go:embed v17.sql
+var schemaV17 string
+
+//go:embed availability.sql
+var availabilitySchema string
+
+//go:embed backup_schedule.sql
+var backupScheduleSchema string
+
 func Open(path string) (*sql.DB, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -152,10 +182,50 @@ func Open(path string) (*sql.DB, error) {
 				}
 				fallthrough
 			case 12:
-				_, e := tx.Exec(schemaV13)
-				return nil, e
+				if _, e := tx.Exec(schemaV13); e != nil {
+					return nil, e
+				}
+				fallthrough
 			case 13:
-				return nil, nil
+				if _, e := tx.Exec(schemaV14 + "\n" + backupScheduleSchema); e != nil {
+					return nil, e
+				}
+				fallthrough
+			case 14:
+				if _, e := tx.Exec(schemaV15); e != nil {
+					return nil, e
+				}
+				if e := initArchives(tx); e != nil {
+					return nil, e
+				}
+				fallthrough
+			case 15:
+				if _, e := tx.Exec(schemaV16); e != nil {
+					return nil, e
+				}
+				fallthrough
+			case 16:
+				if _, e := tx.Exec(schemaV17 + "\n" + availabilitySchema); e != nil {
+					return nil, e
+				}
+				fallthrough
+			case 17:
+				if _, e := tx.Exec(schemaV18 + "\n" + davSchema); e != nil {
+					return nil, e
+				}
+				fallthrough
+			case 18:
+				if _, e := tx.Exec(schemaV19); e != nil {
+					return nil, e
+				}
+				fallthrough
+			case 19:
+				if _, e := tx.Exec(schemaV20); e != nil {
+					return nil, e
+				}
+				fallthrough
+			case 20:
+				return nil, purgeArchives(tx)
 			default:
 				return nil, fmt.Errorf("unsupported database version %d", version)
 			}
