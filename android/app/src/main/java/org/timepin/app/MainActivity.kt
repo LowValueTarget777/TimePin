@@ -49,7 +49,6 @@ class MainActivity : Activity() {
     private var generation = 0
     private var incoming: Intent? = null
     private var dayList: AlertDialog? = null
-    private var startX = 0f
     internal val updates by lazy { AppUpdates(this) }
     private val foregroundSync by lazy { ForegroundSync(this) }
     val themeMode by lazy { calendarMode() }
@@ -79,6 +78,9 @@ class MainActivity : Activity() {
     private lateinit var addEvent: View
     private var navigationPage: String? = null
     private var calendarTitle: TextView? = null
+    private lateinit var calendarStrip: HorizontalScrollView
+    private lateinit var rangeBar: LinearLayout
+    private lateinit var rangeLabel: TextView
     private var headerBooks = emptyList<Book>()
     private var spareMonth: MonthGrid? = null
 
@@ -197,6 +199,7 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(i: Intent) {
         super.onNewIntent(i)
+        currentGrid()?.clearRange()
         setIntent(i)
         incoming = i
         reload()
@@ -337,6 +340,7 @@ class MainActivity : Activity() {
     }
 
     override fun onBackPressed() {
+        if (currentGrid()?.clearRange() == true) return
         if (page == "设置" && settingsGroup != null) {
             showSettings(if (settingsGroup == SettingGroup.DISPLAY) SettingGroup.THEME else null)
         } else if (page == "日历助手") {
@@ -407,6 +411,7 @@ class MainActivity : Activity() {
             top.addView(iconButton(R.drawable.ic_prev, "上个月", muted) { move(-1) }, dp(38), dp(42))
             top.addView(
                 button("今天") {
+                    currentGrid()?.clearRange()
                     day = LocalDate.now()
                     month = YearMonth.from(day)
                     reload()
@@ -455,19 +460,50 @@ class MainActivity : Activity() {
                 p.marginEnd = dp(6)
                 chips.addView(chip, p)
             }
-            header.addView(
-                HorizontalScrollView(this).apply {
-                    isHorizontalScrollBarEnabled = false
-                    addView(chips)
-                },
-                -1,
-                dp(44),
-            )
+            calendarStrip = HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(chips)
+            }
+            header.addView(calendarStrip, -1, dp(44))
+            // Reuse the filter strip's height so the dates do not move under the finger.
+            rangeLabel = medium("", 15).apply {
+                isSingleLine = true
+                setAutoSizeTextTypeUniformWithConfiguration(10, 15, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            }
+            rangeBar = row().apply {
+                background = shape(blend(panel, green, .12f), 17)
+                visibility = View.GONE
+                addView(icon(R.drawable.ic_calendar, green, 10), dp(40), dp(40))
+                addView(rangeLabel, weighted())
+                addView(button("清除") { currentGrid()?.clearRange() }.apply {
+                    contentDescription = "清除日期范围"
+                })
+            }
+            header.addView(rangeBar, LinearLayout.LayoutParams(-1, dp(44)).apply {
+                setMargins(dp(10), 0, dp(10), 0)
+            })
+            currentGrid()?.range?.let { showDateRange(it) }
+        }
+    }
+
+    internal fun showDateRange(range: ClosedRange<LocalDate>?) {
+        calendarStrip.visibility = if (range == null) View.VISIBLE else View.GONE
+        rangeBar.visibility = if (range == null) View.GONE else View.VISIBLE
+        // Keep the last date readable on short screens, including after release.
+        addEvent.visibility = if (range == null) View.VISIBLE else View.INVISIBLE
+        rangeLabel.text = if (range == null) "" else {
+            fun format(date: LocalDate) = "${date.monthValue}月${date.dayOfMonth}日"
+            val days = range.endInclusive.toEpochDay() - range.start.toEpochDay() + 1
+            val dates = if (days == 1L) format(range.start)
+                else "${format(range.start)} – ${format(range.endInclusive)}"
+            "$dates · 共 $days 天"
         }
     }
 
     private fun draw() {
         if (!::root.isInitialized) createShell()
+        if (page != "月历" || currentGrid()?.month != month) currentGrid()?.clearRange()
         val calendarPage = page == "月历" || page == "日程"
         if (frosted) {
             val inset = if (page == "月历") dp(10) else 0
@@ -521,7 +557,11 @@ class MainActivity : Activity() {
             month.takeIf { calendarPage },
             settingsGroup.takeIf { page == "设置" },
         )
-        addEvent.visibility = if (calendarPage) View.VISIBLE else View.GONE
+        addEvent.visibility = when {
+            !calendarPage -> View.GONE
+            currentGrid()?.range != null -> View.INVISIBLE
+            else -> View.VISIBLE
+        }
         if (navigationPage != page) {
             if (navigationPage != null) root.removeViewAt(root.childCount - 1)
             val navLayout = LinearLayout.LayoutParams(-1, dp(63)).apply {
@@ -542,6 +582,7 @@ class MainActivity : Activity() {
         calendarDateDialog(
                 this,
                 { _, y, m, d ->
+                    currentGrid()?.clearRange()
                     day = LocalDate.of(y, m + 1, d)
                     month = YearMonth.from(day)
                     reload()
@@ -553,31 +594,16 @@ class MainActivity : Activity() {
             .show()
     }
 
-    override fun dispatchTouchEvent(e: android.view.MotionEvent): Boolean {
-        if (e.action == MotionEvent.ACTION_DOWN) startX = e.x
-        if (
-            e.action == MotionEvent.ACTION_UP &&
-                page == "月历" &&
-                e.y > dp(150) &&
-                kotlin.math.abs(e.x - startX) > dp(110)
-        ) {
-            val cancel = MotionEvent.obtain(e)
-            cancel.action = MotionEvent.ACTION_CANCEL
-            super.dispatchTouchEvent(cancel)
-            cancel.recycle()
-            move(if (e.x < startX) 1 else -1)
-            return true
-        }
-        return super.dispatchTouchEvent(e)
-    }
+    private fun currentGrid() = if (::pages.isInitialized) pages.getChildAt(0) as? MonthGrid else null
 
     private fun monthGrid(): MonthGrid {
-        val current = pages.getChildAt(0) as? MonthGrid
+        val current = currentGrid()
         val options = MonthOptions.read(this)
         if (current != null && current.month == month && current.options == options) {
             current.bind(month, day, slots)
             return current
         }
+        current?.clearRange()
         val grid =
             spareMonth?.takeIf { it.parent == null && it.options == options }
                 ?: MonthGrid(this, options, ::showDay)

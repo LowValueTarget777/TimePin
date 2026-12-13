@@ -38,6 +38,7 @@ import { eventEditor, dropEvent } from "./event.js";
 import { activity, manageLabels, memoList, notificationSettings, searchEvents } from "./workspace.js";
 import { countdownText, markVisibleConflicts } from "./event-collaboration.js";
 import { shareAvailability, timeline } from "./planner-view.js";
+import { dateRange } from "./date-range.js";
 import { scanEvents } from "./scan.js";
 import { shiftLabel } from "./shift.js";
 import { browserReminders } from "./reminders.js";
@@ -125,11 +126,21 @@ function eventLine(i) {
   return n;
 }
 function pick(d) {
+  range.clear();
   if (selected === d) return;
   selected = d;
   renderCalendar();
   reveal($("day-panel"));
 }
+const range = dateRange(
+  $("calendar-body"),
+  (date) => {
+    selected = date;
+    renderDay();
+  },
+  share ? null : (date) => run(() =>
+    searchEvents(state, edit, { targetDate: date, copied: refresh })),
+);
 let lastRenderView;
 function renderCalendar() {
   $("month-title").textContent = timedDays()
@@ -152,7 +163,10 @@ function renderCalendar() {
     lastRenderView === viewKey && previousTrack
       ? [previousTrack.scrollLeft, previousTrack.scrollTop]
       : null;
-  if (lastRenderView && lastRenderView !== viewKey) reveal(box);
+  if (lastRenderView && lastRenderView !== viewKey) {
+    range.clear();
+    reveal(box);
+  }
   lastRenderView = viewKey;
   box.replaceChildren();
   const dates = viewDates();
@@ -193,22 +207,9 @@ function renderCalendar() {
       );
       num.setAttribute("aria-label", d);
       num.setAttribute("aria-pressed", String(d === selected));
+      num.title = "拖选日期计算天数" + (state.public ? "" : "，右键或长按复用日程");
+      cell.dataset.date = d;
       if (!state.public) {
-        const history = () =>
-          searchEvents(state, edit, { targetDate: d, copied: refresh });
-        num.oncontextmenu = (e) => {
-          e.preventDefault();
-          run(history);
-        };
-        let hold;
-        num.onpointerdown = (e) => {
-          if (e.pointerType === "touch")
-            hold = setTimeout(() => run(history), 550);
-        };
-        num.onpointerup =
-          num.onpointercancel =
-          num.onpointerleave =
-            () => clearTimeout(hold);
         cell.ondragover = (e) => {
           if (dragged) {
             e.preventDefault();
@@ -291,6 +292,7 @@ function renderCalendar() {
       grid.append(cell);
     }
     box.append(grid);
+    range.mount(grid, dates, selected);
   } else if (timedDays()) {
     const track = timeline(
       firstViewDay(),
@@ -316,6 +318,9 @@ function renderCalendar() {
     if (!count) list.append(el("p", "本月暂无日程", "empty"));
     box.append(list);
   }
+  renderDay();
+}
+function renderDay() {
   $("day-title").textContent = [
     selected + " · 周" + weekdays[(local(selected).getDay() + 6) % 7],
     holidayDates[selected],
@@ -466,6 +471,7 @@ function move(n) {
   return loadEvents();
 }
 bind("today", () => {
+  range.clear();
   selected = day(new Date());
   month = monthStart(selected);
   return loadEvents();
@@ -704,6 +710,7 @@ window.addEventListener("timepin-appearance", () => {
   if (summary) summary.textContent = appearanceName();
 });
 function openSettings() {
+  range.clear();
   if (share) return calendarDisplay();
   if (!settingsRoute())
     history.pushState({ settings: true }, "", "?view=settings");

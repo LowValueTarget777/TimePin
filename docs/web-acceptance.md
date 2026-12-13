@@ -24,7 +24,7 @@ python3 scripts/verify_web.py --case verify_web_planner --case verify_web_voice
 
 ## 如何判断结果
 
-正常完成时，1.0 的全量运行打印 `Passed 12 browser suites.` 并返回零。遇到失败会显示具体脚本和错误，随后关闭该轮浏览器会话、停止测试实例并清理临时目录。先单独复跑失败用例，修复后重新跑全量。CLI 返回非零、输出 `### Error` 或缺少 `### Result` 均算失败。
+正常完成时，1.0.1 的全量运行打印 `Passed 13 browser suites.` 并返回零。遇到失败会显示具体脚本和错误，随后关闭该轮浏览器会话、停止测试实例并清理临时目录。先单独复跑失败用例，修复后重新跑全量。CLI 返回非零、输出 `### Error` 或缺少 `### Result` 均算失败。
 
 | 脚本名 | 重点检查 |
 |---|---|
@@ -36,6 +36,7 @@ python3 scripts/verify_web.py --case verify_web_planner --case verify_web_voice
 | `verify_web_exchange` | ICS 时区与例外、按 UID 修订、撤销、CSV 公式防护、PNG 与单页 PDF、订阅管理、CalDAV 入口 |
 | `verify_web_planner` | 提醒、历史复制、附件、日程拖放、重复例外、标签与关键词搜索，包括长词、大小写和空结果 |
 | `verify_web_profile` | 头像上传、昵称保存、刷新后持久化和恢复文字头像 |
+| `verify_web_range` | 拖选实时天数、反向、同日、跨周跨月、夏令时、触控取消、Shift 与 Esc、事件点击及原生拖放 |
 | `verify_web_roster` | 模板、循环排班、工时、实际提醒、同图去重与修订保护 |
 | `verify_web_rules` | 参与与关键词过滤、权限变化、日志翻页、规则提案与接收位置 |
 | `verify_web_settings` | 多宽度、主题、减少动画、回车菜单、流式中止重试、邀请间距与删除交互 |

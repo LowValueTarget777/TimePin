@@ -12,6 +12,7 @@ import android.graphics.Canvas
 import android.os.Bundle
 import android.test.InstrumentationTestCase
 import android.test.InstrumentationTestRunner
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
@@ -453,6 +454,93 @@ class AppearanceTest : InstrumentationTestCase() {
             ids.forEach { Widgets.drop(ctx, it) }
             DeviceCommands(ctx).run("calendar.delete", obj("calendarId" to book.id, "operationId" to uid()))
             SystemCalendarWatcher.setEnabled(ctx, imports)
+        }
+    }
+
+    fun testMonthRangeSelection() {
+        check(ctx.packageName.endsWith(".qa"))
+        val a = launch("-a org.timepin.OPEN --es day 2032-01-05 --ez selectOnly true")
+        val monday = LocalDate.of(2032, 1, 5)
+        val saturday = monday.plusDays(5)
+        val previousYear = LocalDate.of(2031, 12, 31)
+        fun cell(date: LocalDate) = find(a.root, date.toString())!!.parent as View
+        fun shown(label: String) = find(a.root, label)?.isShown == true
+        var start = 0L
+        fun send(action: Int, date: LocalDate) {
+            val box = ui {
+                val number = find(a.root, date.toString())!!
+                android.graphics.Rect().also {
+                    assertTrue(number.getLocalVisibleRect(it))
+                    val origin = IntArray(2)
+                    number.getLocationOnScreen(origin)
+                    it.offset(origin[0], origin[1])
+                }
+            }
+            val now = android.os.SystemClock.uptimeMillis()
+            if (action == MotionEvent.ACTION_DOWN) start = now
+            val touch = MotionEvent.obtain(start, now, action, box.exactCenterX(), box.exactCenterY(), 0)
+            try {
+                touch.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                assertTrue(instrumentation.uiAutomation.injectInputEvent(touch, true))
+            } finally {
+                touch.recycle()
+            }
+        }
+        fun drag(from: LocalDate, to: LocalDate) {
+            send(MotionEvent.ACTION_DOWN, from)
+            send(MotionEvent.ACTION_MOVE, to)
+            send(MotionEvent.ACTION_UP, to)
+            instrumentation.waitForIdleSync()
+        }
+        try {
+            waitFor("月历未显示") { a.hasWindowFocus() && shown(monday.toString()) }
+            val initial = ui { boundsIn(a.root, cell(monday)) }
+            send(MotionEvent.ACTION_DOWN, saturday)
+            send(MotionEvent.ACTION_MOVE, monday)
+            waitFor("反向拖选未实时计数") { shown("1月5日 – 1月10日 · 共 6 天") }
+            ui {
+                assertEquals(initial, boundsIn(a.root, cell(monday)))
+                assertFalse(shown("新增日程"))
+                for (offset in 0L..5L) assertTrue(cell(monday.plusDays(offset)).isSelected)
+                assertFalse(cell(monday.minusDays(1)).isSelected)
+                assertFalse(cell(saturday.plusDays(1)).isSelected)
+            }
+            send(MotionEvent.ACTION_MOVE, saturday)
+            waitFor("回到起点应为一天") { shown("1月10日 · 共 1 天") }
+            send(MotionEvent.ACTION_MOVE, previousYear)
+            send(MotionEvent.ACTION_UP, previousYear)
+            waitFor("跨年松手后应保留范围") {
+                shown("12月31日 – 1月10日 · 共 11 天") && a.day == previousYear && a.month.monthValue == 1
+            }
+            ui {
+                capture(a.root, "range-count")
+                find(a.root, "清除日期范围")!!.performClick()
+                assertFalse(shown("清除日期范围"))
+                assertTrue(shown("新增日程"))
+                assertTrue(cell(previousYear).isSelected)
+                assertFalse(cell(monday).isSelected)
+            }
+            drag(previousYear, monday)
+            assertTrue(ui { shown("12月31日 – 1月5日 · 共 6 天") && a.day == monday })
+            send(MotionEvent.ACTION_DOWN, monday)
+            send(MotionEvent.ACTION_MOVE, saturday)
+            send(MotionEvent.ACTION_CANCEL, saturday)
+            waitFor("中断新拖选应回到上次范围") { shown("12月31日 – 1月5日 · 共 6 天") && a.day == monday }
+            send(MotionEvent.ACTION_DOWN, saturday)
+            send(MotionEvent.ACTION_UP, saturday)
+            waitFor("点按日期未退出拖选") { !shown("清除日期范围") && a.day == saturday }
+            send(MotionEvent.ACTION_DOWN, monday)
+            send(MotionEvent.ACTION_MOVE, previousYear)
+            send(MotionEvent.ACTION_CANCEL, previousYear)
+            waitFor("取消操作应恢复原选择") {
+                !shown("清除日期范围") && cell(saturday).isSelected && a.day == saturday
+            }
+            drag(monday, saturday)
+            ui { find(a.root, "下个月")!!.performClick() }
+            waitFor("翻月应清除计数") { shown("2032-02-15") && !shown("清除日期范围") }
+        } finally {
+            ui { a.finish() }
+            instrumentation.waitForIdleSync()
         }
     }
 

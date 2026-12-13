@@ -4,7 +4,9 @@ import android.graphics.Typeface
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.widget.LinearLayout
 import java.time.LocalDate
 import java.time.YearMonth
@@ -26,6 +28,15 @@ internal class MonthGrid(
     private var selected: DayCell? = null
     private val highlight = app.shape(blend(app.base, app.green, .09f), 9)
     private val frostLabel by lazy { Typeface.create("sans-serif-condensed-medium", Typeface.NORMAL) }
+    var range: ClosedRange<LocalDate>? = null
+        private set
+    private val slop = ViewConfiguration.get(app).scaledTouchSlop
+    private var downX = 0f
+    private var downY = 0f
+    private var anchor: LocalDate? = null
+    private var dragEnd: LocalDate? = null
+    private var previousRange: ClosedRange<LocalDate>? = null
+    private var ignoreUntilDown = false
 
     init {
         orientation = VERTICAL
@@ -82,7 +93,97 @@ internal class MonthGrid(
             zone = localZone
             displayed = slots
         }
-        select(weeks.firstNotNullOfOrNull { week -> week.days.find { it.date == day } })
+        if (range == null) select(weeks.firstNotNullOfOrNull { week -> week.days.find { it.date == day } })
+    }
+
+    private fun hit(x: Float, y: Float, dateOnly: Boolean = false): DayCell? {
+        val week = weeks.firstOrNull { y >= it.row.top && y < it.row.bottom } ?: return null
+        val rowX = x - week.row.left
+        val cell = week.days.firstOrNull { rowX >= it.left && rowX < it.right } ?: return null
+        if (dateOnly && !cell.onDate(rowX - cell.left, y - week.row.top - cell.top)) return null
+        return cell
+    }
+
+    private fun cancelChild(event: MotionEvent) {
+        val cancel = MotionEvent.obtain(event)
+        cancel.action = MotionEvent.ACTION_CANCEL
+        super.dispatchTouchEvent(cancel)
+        cancel.recycle()
+    }
+
+    // A drag from a day number or its annotation selects dates. Chips, overflow and
+    // empty space keep their existing gestures, including a horizontal month swipe.
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        val action = event.actionMasked
+        if (action == MotionEvent.ACTION_DOWN) {
+            downX = event.x
+            downY = event.y
+            anchor = hit(downX, downY, dateOnly = true)?.date
+            ignoreUntilDown = false
+            previousRange = range
+            dragEnd = null
+        } else if (ignoreUntilDown) return true
+        if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_POINTER_DOWN) {
+            if (dragEnd != null) setRange(previousRange) else cancelChild(event)
+            dragEnd = null
+            ignoreUntilDown = true
+            return true
+        }
+        if (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP) {
+            val dx = event.x - downX
+            val dy = event.y - downY
+            val first = anchor
+            if (first != null && (dragEnd != null || dx * dx + dy * dy > slop * slop)) {
+                val end = hit(event.x, event.y)?.date ?: dragEnd
+                if (end != null) {
+                    if (dragEnd == null) cancelChild(event)
+                    if (dragEnd != end) {
+                        dragEnd = end
+                        setRange(minOf(first, end)..maxOf(first, end))
+                    }
+                    if (action == MotionEvent.ACTION_UP) {
+                        app.day = end
+                        dragEnd = null
+                    }
+                    return true
+                }
+            } else if (first == null && action == MotionEvent.ACTION_UP && kotlin.math.abs(dx) > app.dp(110)) {
+                cancelChild(event)
+                app.move(if (dx < 0) 1 else -1)
+                return true
+            }
+        }
+        return super.dispatchTouchEvent(event)
+    }
+
+    fun clearRange(): Boolean {
+        if (range == null) return false
+        if (dragEnd != null) ignoreUntilDown = true
+        setRange(null)
+        return true
+    }
+
+    private fun setRange(value: ClosedRange<LocalDate>?) {
+        if (value == range) return
+        select(null)
+        val old = range
+        range = value
+        for (week in weeks) for (cell in week.days) {
+            val date = cell.date
+            val included = value != null && date in value
+            val end = date == value?.start || date == value?.endInclusive
+            val wasIncluded = old != null && date in old
+            val wasEnd = date == old?.start || date == old?.endInclusive
+            if (included == wasIncluded && end == wasEnd) continue
+            cell.isSelected = included
+            cell.background = when {
+                !included -> null
+                end -> app.solidShape(alpha(app.green, 62), 9).apply { setStroke(app.dp(1), app.green) }
+                else -> app.solidShape(alpha(app.green, 33), 0)
+            }
+        }
+        if (value == null) select(weeks.firstNotNullOfOrNull { week -> week.days.find { it.date == app.day } })
+        app.showDateRange(value)
     }
 
     private fun select(cell: DayCell?) {
@@ -99,6 +200,10 @@ internal class MonthGrid(
     }
 
     private inner class Week {
+        val row = app.row().apply {
+            gravity = Gravity.TOP
+            isBaselineAligned = false
+        }
         val number =
             app.text("", options.fontSize - 4, app.muted).apply {
                 gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
@@ -112,11 +217,6 @@ internal class MonthGrid(
                     setBackgroundColor(if (app.frosted) alpha(app.muted,55) else if (app.dark) 0xff282c28.toInt() else 0xffd9e2da.toInt())
                 }
             this@MonthGrid.addView(line, -1, 1)
-            val row =
-                app.row().apply {
-                    gravity = Gravity.TOP
-                    isBaselineAligned = false
-                }
             if (options.weekNumbers) row.addView(number, app.dp(20), -1)
             for (cell in days) row.addView(cell, app.weighted())
             this@MonthGrid.addView(row, app.weighted(false))
@@ -158,8 +258,15 @@ internal class MonthGrid(
         }
 
         private fun choose() {
+            clearRange()
             app.day = date
             select(this)
+        }
+
+        fun onDate(x: Float, y: Float): Boolean {
+            val more = overflow
+            if (more != null && more.visibility == VISIBLE && x >= more.left && y < more.bottom) return false
+            return y < if (note.visibility == VISIBLE) note.bottom else number.bottom
         }
 
         override fun onMeasure(widthSpec:Int,heightSpec:Int) {

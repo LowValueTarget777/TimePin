@@ -640,7 +640,9 @@ dialog .error {
   }
   #calendar-section {
     grid-row: 2;
+    grid-column: 1;
     min-width: 0;
+    min-height: 50px;
     padding: 0 8px 8px;
   }
   #calendar-list {
@@ -857,6 +859,89 @@ dialog .error {
 .month-grid .chip { font-size:calc(var(--month-size) - 2px) }
 .date-note { display:block; color:var(--muted); font-size:max(9px, calc(var(--month-size) - 4px)); overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 @media(max-width:620px) { .month-grid.with-weeks {grid-template-columns:26px repeat(7,minmax(0,1fr))} .date-note{text-align:center} }
+
+.month-grid .cell {
+  user-select: none;
+  -webkit-user-select: none;
+}
+.month-grid :is(.day-number, .date-note) {
+  touch-action: pinch-zoom;
+  -webkit-touch-callout: none;
+}
+.month-grid .cell.in-range {
+  background: color-mix(in srgb, var(--green) 14%, transparent);
+}
+.month-grid .cell.range-edge {
+  background: color-mix(in srgb, var(--green) 22%, transparent);
+  box-shadow: inset 0 0 0 2px var(--green);
+}
+.month-grid .cell.range-edge .day-number:not(.current-day) {
+  color: var(--ink);
+  font-weight: 750;
+}
+.range-dragging .month-grid .cell { transition: none; }
+.range-dragging .month-grid, .range-dragging .month-grid * { cursor: crosshair; }
+.range-summary {
+  position: sticky;
+  bottom: 16px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 12px auto 0;
+  padding: 5px 6px 5px 15px;
+  color: var(--ink);
+  background: var(--surface, white);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  box-shadow: 0 4px 16px #152e421a;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.range-summary svg { width: 19px; height: 19px; color: var(--green); }
+.range-summary output { display: flex; align-items: center; gap: 12px; }
+.range-summary strong {
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--green) 17%, transparent);
+  padding: 3px 10px;
+  white-space: nowrap;
+}
+.range-summary button {
+  color: var(--muted);
+  padding: 0;
+  width: 32px;
+  height: 32px;
+  font-size: 20px;
+  border: none;
+  border-radius: 50%;
+}
+#calendar-body:not(.range-dragging) + .range-summary button { pointer-events: auto; }
+@media (max-width: 620px) {
+  /* Substitute the calendar filter row without shifting the grid mid-gesture. */
+  #workspace:has(.range-summary:not([hidden])) :is(#calendar-list, #new-event) {
+    visibility: hidden;
+  }
+  .range-summary {
+    grid-area: 2 / 1;
+    align-self: end;
+    top: max(4px, env(safe-area-inset-top));
+    bottom: auto;
+    font-size: 13px;
+    width: auto;
+    margin: 0 8px 8px;
+    padding: 4px 6px 4px 12px;
+    gap: 8px;
+  }
+  .range-summary button { margin-left: auto; }
+  .range-summary output { gap: 6px; }
+  .range-summary strong { padding-inline: 7px; }
+}
+@media (max-width: 380px) {
+  .range-summary svg { display: none; }
+}
 
 /* Preferences share the Android category colors and spacing. */
 #display-open {display:inline-grid;place-items:center;min-width:36px;min-height:36px;border:1px solid var(--line);border-radius:12px;color:var(--green);background:var(--surface,white)}

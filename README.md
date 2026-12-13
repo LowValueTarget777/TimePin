@@ -10,6 +10,7 @@ TimePin 是给家庭和小团队使用的自部署共享日历。一个 Go 进�
 
 ## 1.0 常用功能
 
+- **算天数**。在 Web 或安卓月历上从日号拖到另一天，沿途高亮，松手后保留结果。例如从 12 月 31 日拖到 1 月 2 日，正反方向都显示「共 3 天」。点任意日期可退出。Web 也可以先点起点，再按住 Shift 点终点。
 - 排班时，可以先[设置班次与循环](./docs/releases/0.18.0.md)，再按实际开始和结束时间算工时。成员可[查共同空闲、投票或换班](./docs/releases/0.20.0.md)。
 - 误删或改错时，可以用[回收站、版本恢复和离线草稿](./docs/releases/0.17.0.md)。整本日历恢复后请重新核对共享对象。
 - 在[自动化中心](./docs/releases/0.19.0.md)订阅改班通知。第三方工具可用 [HTTP](./docs/http-api-guide.md)、[CLI](./docs/cli-guide.md)、MCP、[CalDAV](./contract/v1/caldav.md) 或 [ICS 文件和订阅](./docs/releases/0.21.0.md)。
