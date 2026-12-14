@@ -142,7 +142,32 @@ const range = dateRange(
     searchEvents(state, edit, { targetDate: date, copied: refresh })),
 );
 let lastRenderView;
-function renderCalendar() {
+function renderAgenda(box, dates, savedScroll) {
+  const list = el("div", undefined, "agenda");
+  const today = day(new Date());
+  let section = list;
+  for (const d of dates) {
+    if (monthStart(d) !== month) continue;
+    const events = state.events.filter((i) => occurs(i, d));
+    if (!events.length && d !== today) continue;
+    const heading = el("h3", d);
+    heading.dataset.date = d;
+    if (d === today) {
+      // Keep enough room after today to align it even on the last day of the month.
+      section = el("div", undefined, "agenda-upcoming");
+      list.append(section);
+      heading.setAttribute("aria-current", "date");
+      heading.append(el("span", "今天"));
+    }
+    section.append(heading);
+    if (!events.length) section.append(el("p", "今天暂无日程", "empty"));
+    for (const event of events) section.append(eventLine(event));
+  }
+  if (!list.childElementCount) list.append(el("p", "本月暂无日程", "empty"));
+  box.append(list);
+  list.scrollTop = savedScroll ?? (section === list ? 0 : section.offsetTop);
+}
+function renderCalendar({ focusToday = false } = {}) {
   $("month-title").textContent = timedDays()
     ? firstViewDay() +
       (timedDays() > 1
@@ -159,6 +184,12 @@ function renderCalendar() {
   const box = $("calendar-body");
   const viewKey = (timedDays() ? firstViewDay() : month) + "/" + mode;
   const previousTrack = box.querySelector(".planner-timeline");
+  const previousAgenda = !focusToday && lastRenderView === viewKey && box.querySelector(".agenda");
+  // Keep a reader's scroll position. If today was at the top, follow that heading
+  // when a sync changes the number of earlier rows.
+  const agendaScroll = previousAgenda &&
+    previousAgenda.scrollTop !== previousAgenda.querySelector(".agenda-upcoming")?.offsetTop
+    ? previousAgenda.scrollTop : null;
   const previousScroll =
     lastRenderView === viewKey && previousTrack
       ? [previousTrack.scrollLeft, previousTrack.scrollTop]
@@ -305,20 +336,10 @@ function renderCalendar() {
     if (previousScroll) track.scrollTo(...previousScroll);
     else track.scrollTop = Number(track.dataset.initialScroll);
   } else {
-    const list = el("div", undefined, "agenda");
-    let count = 0;
-    for (const d of dates.filter((d) => monthStart(d) === month)) {
-      const events = state.events.filter((i) => occurs(i, d));
-      if (events.length) {
-        list.append(el("h3", d));
-        events.forEach((i) => list.append(eventLine(i)));
-        count += events.length;
-      }
-    }
-    if (!count) list.append(el("p", "本月暂无日程", "empty"));
-    box.append(list);
+    renderAgenda(box, dates, agendaScroll);
   }
-  renderDay();
+  $("day-panel").hidden = mode === "list";
+  if (mode !== "list") renderDay();
 }
 function renderDay() {
   $("day-title").textContent = [
@@ -334,7 +355,7 @@ function renderDay() {
   if (!items.length) section.append(el("p", "这一天暂无日程", "empty"));
   items.forEach((i) => section.append(eventLine(i)));
 }
-async function loadEvents() {
+async function loadEvents(options) {
   const rev = ++revision,
     dates = viewDates(),
     window = { start: dates[0], end: plus(dates.at(-1), 1), zone };
@@ -367,7 +388,7 @@ async function loadEvents() {
     compareId(a.eventId, b.eventId) || compareId(a.calendarId, b.calendarId) || compareId(a.on, b.on)
   );
   markVisibleConflicts(state.events,state.user?.id);
-  renderCalendar();
+  renderCalendar(options);
 }
 function rail() {
   const list = $("calendar-list");
@@ -470,15 +491,22 @@ function move(n) {
   selected = month;
   return loadEvents();
 }
-bind("today", () => {
+function todayView(name, reuseMonth = false) {
   range.clear();
+  const oldMonth = month;
+  const sameWindow = reuseMonth && !timedDays();
   selected = day(new Date());
   month = monthStart(selected);
-  return loadEvents();
-});
+  mode = name;
+  if (mode === "list") window.scrollTo(0, 0);
+  if (sameWindow && oldMonth === month) return renderCalendar({ focusToday: true });
+  return loadEvents({ focusToday: true });
+}
+bind("today", () => todayView(mode));
 for (const name of ["month", "list", "day", "three", "week"])
   bind(name + "-view", () => {
     setMobileTools(false);
+    if (name === "list") return todayView(name, true);
     const previous = timedDays();
     mode = name;
     if (previous !== timedDays()) return loadEvents();

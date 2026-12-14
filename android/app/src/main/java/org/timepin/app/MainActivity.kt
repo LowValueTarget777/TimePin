@@ -83,6 +83,7 @@ class MainActivity : Activity() {
     private lateinit var rangeLabel: TextView
     private var headerBooks = emptyList<Book>()
     private var spareMonth: MonthGrid? = null
+    private var jumpToToday = false
 
     fun dp(n: Int) = (n * resources.displayMetrics.density + .5f).toInt()
 
@@ -409,14 +410,7 @@ class MainActivity : Activity() {
             top.addView(title)
             top.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
             top.addView(iconButton(R.drawable.ic_prev, "上个月", muted) { move(-1) }, dp(38), dp(42))
-            top.addView(
-                button("今天") {
-                    currentGrid()?.clearRange()
-                    day = LocalDate.now()
-                    month = YearMonth.from(day)
-                    reload()
-                }
-            )
+            top.addView(button("今天") { showToday() })
             top.addView(iconButton(R.drawable.ic_next, "下个月", muted) { move(1) }, dp(38), dp(42))
             top.addView(iconButton(R.drawable.ic_sliders, "日历工具", muted) { planner.open() }, dp(40), dp(44))
         } else top.addView(title, weighted())
@@ -514,38 +508,7 @@ class MainActivity : Activity() {
         val content =
             when (page) {
                 "月历" -> monthGrid()
-                "日程" -> {
-                    val list = padded()
-                    var previousDate: LocalDate? = null
-                    val zone = ZoneId.systemDefault()
-                    fun displayDay(slot: Slot) = maxOf(month.atDay(1), slot.span.daysIn(zone).first)
-                    for (s in
-                        slots.filter {
-                            val (a, b) = it.span.daysIn(zone)
-                            a <= month.atEndOfMonth() && b >= month.atDay(1)
-                        }.sortedWith(compareBy(::displayDay).then(byAddition))) {
-                        val date = displayDay(s)
-                        if (date != previousDate) {
-                            list.addView(
-                                medium(
-                                        "${date.monthValue}月${date.dayOfMonth}日　周" +
-                                            "一二三四五六日"[date.dayOfWeek.value - 1],
-                                        14,
-                                        muted,
-                                    )
-                                    .apply { setPadding(dp(3), dp(14), 0, dp(7)) }
-                            )
-                            previousDate = date
-                        }
-                        list.addView(
-                            eventLine(s),
-                            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(5) },
-                        )
-                    }
-                    list.setPadding(dp(15), 0, dp(15), dp(70))
-                    if (list.childCount == 0) list.addView(text("本月没有日程", 16, muted))
-                    scroll(list)
-                }
+                "日程" -> agendaList()
                 "设置" -> scroll(settings())
                 else -> chatPanel()
             }
@@ -569,6 +532,78 @@ class MainActivity : Activity() {
             }
             root.addView(navigation(), navLayout)
             navigationPage = page
+        }
+    }
+
+    internal fun showToday() {
+        currentGrid()?.clearRange()
+        day = LocalDate.now()
+        month = YearMonth.from(day)
+        jumpToToday = page == "日程"
+        reload()
+    }
+
+    private fun agendaList(): View {
+        val today = LocalDate.now()
+        val first = month.atDay(1)
+        val last = month.atEndOfMonth()
+        val zone = ZoneId.systemDefault()
+        val groups = sortedMapOf<LocalDate, MutableList<Slot>>()
+        if (today in first..last) groups[today] = mutableListOf()
+        for (slot in slots) {
+            val (start, end) = slot.span.daysIn(zone)
+            if (start > last || end < first) continue
+            val date = maxOf(first, start)
+            groups.getOrPut(date) { mutableListOf() }.add(slot)
+            // A shift which started yesterday still belongs in today's section.
+            if (date < today && today <= end) groups[today]?.add(slot)
+        }
+        val list = column()
+        list.setPadding(dp(15), 0, dp(15), 0)
+        var section = list
+        for ((date, events) in groups) {
+            if (date == today) section = column().also { list.addView(it) }
+            val label = "${date.monthValue}月${date.dayOfMonth}日　周" +
+                "一二三四五六日"[date.dayOfWeek.value - 1]
+            section.addView(
+                medium(if (date == today) "今天　$label" else label, 14, if (date == today) green else muted)
+                    .apply { setPadding(dp(3), dp(14), 0, dp(7)) }
+            )
+            if (events.isEmpty()) section.addView(text("今天暂无日程", 15, muted))
+            events.sortWith(byAddition)
+            for (event in events) section.addView(
+                eventLine(event),
+                LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(5) },
+            )
+        }
+        if (groups.isEmpty()) list.addView(text("本月没有日程", 16, muted))
+        section.setPadding(section.paddingLeft, 0, section.paddingRight, dp(70))
+        val previous = pages.getChildAt(0) as? AgendaScroll
+        val restore = previous?.takeIf { !jumpToToday && it.month == month }?.readingPosition()
+        jumpToToday = false
+        return AgendaScroll(this, month, section.takeUnless { it === list }, restore).apply { addView(list) }
+    }
+
+    private class AgendaScroll(
+        context: Context,
+        val month: YearMonth,
+        private val upcoming: View?,
+        private val restore: Int?,
+    ) : ScrollView(context) {
+        // Keep today anchored if a sync adds or removes rows earlier in the month.
+        fun readingPosition() = scrollY.takeIf { isLaidOut && it != upcoming?.top }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            // Even on the last day of the month, allow earlier days to scroll offscreen.
+            val height = MeasureSpec.getSize(heightMeasureSpec)
+            if (upcoming != null && upcoming.minimumHeight != height) upcoming.minimumHeight = height
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        }
+
+        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+            val initial = !isLaidOut
+            super.onLayout(changed, l, t, r, b)
+            if (initial) scrollTo(0, restore ?: upcoming?.top ?: 0)
         }
     }
 

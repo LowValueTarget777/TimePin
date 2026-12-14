@@ -145,6 +145,8 @@ go test -run 'TestSyncPaginationAndAuthority|TestSyncUpgradeAndRecovery' -count=
 
 ## 安卓构建与真机验收
 
+调整日程列表定位时运行 `python scripts/verify_web.py --case verify_web_agenda --case verify_event_order`。在独立安卓模拟器空白 QA 包运行 `AppearanceTest#testAgendaOpensToday`。检查从其他月份进入、当天无事件、跨日事件、手动翻月、同月刷新和再次点击「日程」。
+
 改动月历拖选手势时，在桌面和窄屏运行 `python scripts/verify_web.py --case verify_web_range`。安卓模拟器独立 QA 包在常规和紧凑高度分别运行 `AppearanceTest#testMonthRangeSelection` 和 `AppearanceTest#testDateSelectionAndNavigation`。核对起止日都计入、反拖、跨年和取消；计数提示不应挤动日期，事件条、溢出入口与空白处翻月保留原操作。
 
 修改桌面组件的点击入口时，在已获组件绑定权限、已退出账号的 QA 包运行 `AppearanceTest#testWidgetOpenSelectsDate`。验证两个组件在有全天日程时均只定位日期，并核对桌面缓存的旧入口、通知编辑和组件新增。

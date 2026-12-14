@@ -354,10 +354,33 @@ p {
   font-size: 13px;
   min-width: 82px;
 }
+#calendar-body .agenda {
+  --agenda-height: max(14rem, 100dvh - 10rem);
+  position: relative;
+  max-height: var(--agenda-height);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding-block: 0;
+}
+.agenda-upcoming {
+  display: flow-root;
+}
+.agenda-upcoming:not(:first-child) {
+  min-height: calc(var(--agenda-height) - 2px);
+}
 .agenda h3 {
   font-size: 14px;
   margin: 13px 0 3px;
   color: var(--green);
+}
+.agenda h3[aria-current] span {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--green) 14%, var(--surface, white));
+  color: var(--ink);
+  font-size: 12px;
 }
 .subtle {
   font-size: 13px;
@@ -822,6 +845,7 @@ dialog .error {
     padding: 12px;
   }
   #calendar-body .agenda {
+    --agenda-height: max(12rem, 100dvh - 14rem - env(safe-area-inset-bottom));
     margin: 4px 8px;
   }
   #notice {

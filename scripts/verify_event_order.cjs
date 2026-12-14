@@ -41,8 +41,8 @@ async (tab) => {
     await page.locator("#list-view").click();
     const entries = await page.locator(".agenda").evaluate((list,day) => {
       const titles=[]; let selected=false;
-      for (const n of list.children) {
-        if (n.tagName==="H3") selected=n.textContent===day;
+      for (const n of list.querySelectorAll("h3, .event-line")) {
+        if (n.tagName==="H3") selected=n.dataset.date===day;
         else if (selected) titles.push(n.querySelector("b").textContent);
       }
       return titles;

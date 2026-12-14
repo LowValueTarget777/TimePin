@@ -24,13 +24,14 @@ python3 scripts/verify_web.py --case verify_web_planner --case verify_web_voice
 
 ## 如何判断结果
 
-正常完成时，1.0.1 的全量运行打印 `Passed 13 browser suites.` 并返回零。遇到失败会显示具体脚本和错误，随后关闭该轮浏览器会话、停止测试实例并清理临时目录。先单独复跑失败用例，修复后重新跑全量。CLI 返回非零、输出 `### Error` 或缺少 `### Result` 均算失败。
+正常完成时，1.0.2 的全量运行打印 `Passed 14 browser suites.` 并返回零。遇到失败会显示具体脚本和错误，随后关闭该轮浏览器会话、停止测试实例并清理临时目录。先单独复跑失败用例，修复后重新跑全量。CLI 返回非零、输出 `### Error` 或缺少 `### Result` 均算失败。
 
 | 脚本名 | 重点检查 |
 |---|---|
 | `verify_assistant_actions` | 批次翻页、逐条确认、并发保护、撤销、账号操作和空选区 |
 | `verify_event_order` | 跨日与跨日历事件在月历、详情和列表中的顺序 |
 | `verify_recovery` | 历史版本、回收站、最后一本日历的恢复与标识 |
+| `verify_web_agenda` | 宽窄屏从异月进入日程、月末无事件、跨日延续、手动翻月、回到今天及刷新保留阅读位置 |
 | `verify_web_appearance` | 浅深色、透明玻璃、调色与取消、图片背景、按账号隔离 |
 | `verify_web_collaboration` | 共同空闲隐私、日期投票、原子换班、已读、参与人和提及 |
 | `verify_web_exchange` | ICS 时区与例外、按 UID 修订、撤销、CSV 公式防护、PNG 与单页 PDF、订阅管理、CalDAV 入口 |

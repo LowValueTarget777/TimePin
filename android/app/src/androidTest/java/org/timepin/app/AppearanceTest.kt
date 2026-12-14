@@ -544,6 +544,76 @@ class AppearanceTest : InstrumentationTestCase() {
         }
     }
 
+    fun testAgendaOpensToday() {
+        check(ctx.packageName.endsWith(".qa"))
+        val book = temporaryBook("日程定位", "#248365")
+        db.rows().save(book)
+        val today = LocalDate.now()
+        val month = java.time.YearMonth.from(today)
+        fun add(title: String, start: LocalDate, end: LocalDate) {
+            val span = obj("kind" to "date", "start" to start.toString(), "end" to end.toString())
+            requireOk(Commands(db).run(book, obj(
+                "v" to 1, "op" to "event.create", "calendarId" to book.id,
+                "eventId" to uid(), "operationId" to uid(),
+                "event" to obj("title" to title, "span" to span),
+            )))
+        }
+        if (today.dayOfMonth > 1) add("月初记录", month.atDay(1), today)
+        val a = launch("-a org.timepin.OPEN --es day ${today.minusMonths(1)} --ez selectOnly true")
+        val heading = "今天　${today.monthValue}月${today.dayOfMonth}日　周" +
+            "一二三四五六日"[today.dayOfWeek.value - 1]
+        fun tap(label: String) = ui { assertTrue(find(a.root, label)!!.performClick()) }
+        fun list(): android.widget.ScrollView? {
+            var current = find(a.root, heading)
+            while (current != null && current !is android.widget.ScrollView) current = current.parent as? View
+            return current as? android.widget.ScrollView
+        }
+        fun atToday(): Boolean {
+            val scroll = list() ?: return false
+            return a.day == today && a.month == month && scroll.isLaidOut &&
+                boundsIn(scroll, find(a.root, heading)!!).top == scroll.scrollY
+        }
+        try {
+            waitFor("未显示上个月") { a.books.any { it.id == book.id } && a.month == month.minusMonths(1) }
+            tap("日程")
+            waitFor("没有事件时也应定位到今天") { atToday() && find(a.root, "今天暂无日程") != null }
+            if (today.dayOfMonth > 1) {
+                ui {
+                    assertNotNull(find(a.root, "月初记录"))
+                    assertTrue(list()!!.scrollY > 0)
+                    list()!!.scrollTo(0, 0)
+                }
+                tap("今天")
+                waitFor("今天按钮应返回当日") { atToday() }
+            }
+            tap("上个月")
+            waitFor("应允许手动翻月") { a.month == month.minusMonths(1) && list() == null }
+            add("跨日值班", today.minusDays(1), today.plusDays(1))
+            repeat(12) { add("今天的日程 $it", today, today.plusDays(1)) }
+            tap("日程")
+            waitFor("再次点日程应看到今天和延续到今天的安排") {
+                atToday() && find(a.root, "今天暂无日程") == null &&
+                    find(find(a.root, heading)!!.parent as View, "跨日值班") != null
+            }
+            instrumentation.uiAutomation.waitForIdle(300, 4000)
+            val before = ui {
+                capture(a.root, "agenda-today")
+                list()!!.also { it.scrollBy(0, a.dp(80)) }
+            }
+            val offset = ui { before.scrollY }
+            assertFalse(ui { atToday() })
+            ui { a.reload() }
+            waitFor("刷新时应保留滚动位置") {
+                list() !== before && list()?.isLaidOut == true && list()?.scrollY == offset
+            }
+            tap("日程")
+            waitFor("再次点日程应重新定位") { atToday() }
+        } finally {
+            ui { a.finish() }
+            instrumentation.waitForIdleSync()
+        }
+    }
+
     fun testDateSelectionAndNavigation() {
         check(ctx.packageName.endsWith(".qa"))
         val book = temporaryBook("交互验收", "#248365")

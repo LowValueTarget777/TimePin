@@ -84,7 +84,7 @@ fun MainActivity.navigation(): View {
             if (label != page || label == "设置") settingsGroup = null
             if (label == "日历助手" && page != label) refreshChatBooks = true
             page = label
-            reload()
+            if (label == "日程") showToday() else reload()
         }
         nav.addView(tile, weighted())
     }
