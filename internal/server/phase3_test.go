@@ -233,7 +233,7 @@ func TestPhaseTwoUpgrade(t *testing.T) {
 	}
 	defer db.Close()
 	var version, count int
-	if e = db.QueryRow("pragma user_version").Scan(&version); e != nil || version != 20 {
+	if e = db.QueryRow("pragma user_version").Scan(&version); e != nil || version != 21 {
 		t.Fatal(version, e)
 	}
 	if e = db.QueryRow("SELECT COUNT(*) FROM import_batches WHERE calendar_id='work' AND id='batch-before-upgrade'").Scan(&count); e != nil || count != 1 {

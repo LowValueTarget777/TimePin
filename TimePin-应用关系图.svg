@@ -18,7 +18,7 @@
 <rect x="821" y="213" width="343" height="72" rx="15" fill="#e2eaf3"/>
 <text x="837" y="243" font-size="20" fill="#334f70" font-weight="650">NAS 日历服务器</text>
 <text x="837" y="268" font-size="15" fill="#203c38" font-weight="400">登录后自动上传与下载日历</text>
-<text x="391" y="242" font-size="16" fill="#203c38" font-weight="400">登录后自动双向同步账号日历</text>
+<text x="391" y="242" font-size="16" fill="#203c38" font-weight="400">双向同步账号日历 · 续期与远程退出</text>
 <path d="M382 260H799" fill="none" stroke="#51867d" stroke-width="2" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
 <rect x="36" y="302" width="328" height="72" rx="15" fill="#e4eee6"/>
 <text x="53" y="332" font-size="20" fill="#194d42" font-weight="650">个人 Web 日历</text>
@@ -26,7 +26,7 @@
 <rect x="821" y="302" width="343" height="72" rx="15" fill="#e2eaf3"/>
 <text x="837" y="332" font-size="20" fill="#334f70" font-weight="650">NAS 日历服务器</text>
 <text x="837" y="357" font-size="15" fill="#203c38" font-weight="400">共享忙闲、投票、换班与已读确认</text>
-<text x="391" y="331" font-size="16" fill="#203c38" font-weight="400">按账号和当前权限读写</text>
+<text x="391" y="331" font-size="16" fill="#203c38" font-weight="400">按账号和权限读写 · 续期与远程退出</text>
 <path d="M382 349H799" fill="none" stroke="#51867d" stroke-width="2" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
 <rect x="36" y="391" width="328" height="72" rx="15" fill="#e4eee6"/>
 <text x="53" y="421" font-size="20" fill="#194d42" font-weight="650">受邀成员与访客</text>

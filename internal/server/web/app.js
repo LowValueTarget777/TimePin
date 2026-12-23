@@ -5,6 +5,7 @@ import {
 import { card, icon } from "./components.js";
 import { useAppearance, appearanceName, editAppearance } from "./appearance.js";
 import { editProfile, renderAccount } from "./profile.js";
+import { loginDevices, watchSession } from "./sessions.js";
 import { modelSettings, modelSummary } from "./models.js";
 import { accessSettings } from "./automation.js";
 import {
@@ -615,12 +616,12 @@ function startUpdates() {
     timer = setInterval(() => run(checkChanges), 30000);
 }
 async function checkChanges() {
-  if (checking || document.hidden || $("dialog").open || share || !state.user)
+  if (checking || document.hidden || share || !state.user)
     return;
   checking = true;
   try {
     const actual = await api("changes");
-    if (actual.revision !== observed) {
+    if (!$("dialog").open && actual.revision !== observed) {
       observed = actual.revision;
       await refresh();
     }
@@ -726,6 +727,7 @@ function renderSettings() {
         () => editProfile(refresh),
       ),
       card("key", "账号与安全", state.user.name, () => account(state, refresh)),
+      ...(state.sessionDays ? [card("monitor", "登录设备", "查看登录记录或远程退出", () => loginDevices(state.user))] : []),
       card("key", "接口令牌", "管理 CLI、机器人和外部工具的访问", () =>
         accessSettings(state),
       ),
@@ -758,7 +760,10 @@ document.addEventListener("visibilitychange", () => {
     notifications.stop();
     clearInterval(timer);
     timer = null;
-  } else if (!share && !$("dialog").open) run(refresh);
+  } else if (!share) {
+    startUpdates();
+    run($("dialog").open ? checkChanges : refresh);
+  }
 });
 window.addEventListener("languagechange", () => {
   if (!$("workspace").hidden) run(loadEvents);
@@ -834,4 +839,5 @@ run(async () => {
     return;
   }
   await refresh(data);
+  if (data.user && data.sessionDays) watchSession(state);
 });

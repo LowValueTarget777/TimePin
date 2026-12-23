@@ -56,7 +56,7 @@ class CollaborationTest : InstrumentationTestCase() {
         }
     }
 
-    private fun session(test: (MainActivity, Account, Account, String) -> Unit) {
+    private fun session(beforeLaunch: (Account) -> Unit = {}, test: (MainActivity, Account, Account, String) -> Unit) {
         check(ctx.packageName.endsWith(".qa") && base.startsWith("http://127.0.0.1:"))
         check(Account.read(ctx) == null)
         val otherName = "Member" + uid().take(8)
@@ -70,6 +70,7 @@ class CollaborationTest : InstrumentationTestCase() {
         var app: MainActivity? = null
         try {
             Sync(ctx, db, owner).all()
+            beforeLaunch(owner)
             val descriptor = automation.executeShellCommand("am start -W -f 0x10008000 -n " +
                 ctx.packageName + "/org.timepin.app.MainActivity")
             ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { it.readBytes() }
@@ -81,6 +82,102 @@ class CollaborationTest : InstrumentationTestCase() {
             instrumentation.runOnMainSync { app?.finish() }
             Sync.logout(ctx, db, owner)
             SystemCalendarWatcher.setEnabled(ctx, autoImport)
+        }
+    }
+
+    fun testLoginDevices() = session(beforeLaunch = { account ->
+        val db = Store.get(ctx)
+        val initial = account.api("manage", obj("op" to "session.detail"))
+            .getJSONArray("devices").getJSONObject(0).getLong("lastUsed")
+        Thread.sleep(1100)
+        Sync(ctx, db, account).all(false)
+        assertEquals(initial, account.api("manage", obj("op" to "session.detail"))
+            .getJSONArray("devices").getJSONObject(0).getLong("lastUsed"))
+    }) { app, owner, _, _ ->
+        val name = AccountProfiles.read(ctx, owner).getString("loginName")
+        fun peer(): Account {
+            val login = request(base, "/api/v1/login", obj("name" to name, "password" to "qa-owner-password"))
+            return Account(base, owner.user, login.cookie)
+        }
+        fun mine() = owner.api("manage", obj("op" to "session.detail")).getJSONArray("devices").getJSONObject(0)
+        val second = peer()
+        assertTrue(mine().getString("name").startsWith("Android"))
+        assertTrue(mine().getBoolean("current"))
+        val deadline = android.os.SystemClock.elapsedRealtime() + 10000
+        while (mine().getLong("lastUsed") == mine().getLong("created")) {
+            check(android.os.SystemClock.elapsedRealtime() < deadline) { "进入前台未自动续期" }
+            Thread.sleep(100)
+        }
+        val db = Store.get(ctx)
+        instrumentation.runOnMainSync {
+            app.page = "设置"
+            app.showSettings(SettingGroup.CONNECTION)
+        }
+        click(name)
+        click("登录设备")
+        node("当前设备")
+        click("退出")
+        click("取消")
+        second.api("changes")
+        click("退出")
+        click("确认退出")
+        node("没有其他登录设备")
+        receiveError(401) { second.api("changes") }
+        click("关闭")
+        val third = peer()
+        peer()
+        click(name)
+        click("登录设备")
+        click("退出其他所有设备")
+        click("确认退出")
+        node("没有其他登录设备")
+        receiveError(401) { third.api("changes") }
+        click("关闭")
+        instrumentation.runOnMainSync { app.finish() }
+        instrumentation.waitForIdleSync()
+        val sync = Sync(ctx, db, owner)
+        val cal = db.accountBooks(ctx).first { it.user == owner.user && it.role != "none" }
+        val draft = obj("op" to "event.create", "v" to 1, "operationId" to uid(), "calendarId" to cal.id,
+            "eventId" to uid(), "event" to obj("title" to "离线草稿", "span" to obj(
+                "kind" to "date", "start" to "2026-12-26", "end" to "2026-12-27")))
+        requireOk(Commands(db).run(cal, draft))
+        val pending = db.rows().queue(cal.id).single()
+        // Dropped connection / intermediary 401 must not discard the login or the draft.
+        java.net.ServerSocket(0, 2, java.net.InetAddress.getByName("127.0.0.1")).use { server ->
+            val testAccount = owner.copy(endpoint = "http://127.0.0.1:" + server.localPort)
+            val vault = Vault(ctx)
+            vault.set("account", testAccount.json())
+            try {
+                val responder = kotlin.concurrent.thread(isDaemon = true) {
+                    server.accept().use { socket ->
+                        val reader = socket.getInputStream().bufferedReader()
+                        while (!reader.readLine().isNullOrEmpty()) Unit
+                        socket.getOutputStream().write("HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                    }
+                }
+                val attempt = Sync(ctx, db, testAccount)
+                receiveError(401) { attempt.all() }
+                responder.join(1000)
+                server.close()
+                assertTrue(runCatching { attempt.all() }.exceptionOrNull() is java.io.IOException)
+                assertEquals(testAccount, Account.read(ctx))
+                assertEquals(pending, db.rows().queue(cal.id).single())
+            } finally {
+                vault.set("account", owner.json())
+            }
+        }
+        peer().api("manage", obj("op" to "session.revoke", "operationId" to uid(), "target" to "*"))
+        receiveError(401) { sync.all() }
+        assertNull(Account.read(ctx))
+        assertTrue(db.accountBooks(ctx).none { it.user == owner.user })
+        val again = Account.login(ctx, base, name, "qa-owner-password")
+        try {
+            Sync(ctx, db, again).all()
+            val held = db.rows().queue(cal.id).single()
+            assertEquals("signed_out", held.state)
+            assertEquals(pending.command, held.command)
+        } finally {
+            Sync.logout(ctx, db, again)
         }
     }
 

@@ -159,6 +159,9 @@ func (a *App) response(fn apiFunc, jsonPost bool) http.HandlerFunc {
 			} else {
 				log.Printf("request %s failed (%T)", r.URL.Path[:min(len(r.URL.Path), 8)], e)
 			}
+			if status == 401 && r.URL.Path == "/api/v1/changes" && errors.Is(e, noSession) {
+				w.Header().Set("X-TimePin-Session", "invalid")
+			}
 			w.WriteHeader(status)
 			value = map[string]string{"error": msg}
 		}
@@ -238,7 +241,7 @@ func (a *App) state(w http.ResponseWriter, r *http.Request) (any, error) {
 			return nil, e
 		}
 		profile, e := loadProfile(tx, u, false)
-		return map[string]any{"user": u, "profile": profile, "notification": prefs, "calendars": c, "groups": t, "ai": map[string]any{"enabled": enabled, "admin": false, "model": model.Name}}, e
+		return map[string]any{"user": u, "sessionDays": sessionDays, "profile": profile, "notification": prefs, "calendars": c, "groups": t, "ai": map[string]any{"enabled": enabled, "admin": false, "model": model.Name}}, e
 	})
 }
 
@@ -258,17 +261,20 @@ func (a *App) hash(ctx context.Context, password string, salt []byte) ([]byte, e
 	}
 	return pbkdf2.Key(sha256.New, password, salt, 600000, 32)
 }
-func session(tx *sql.Tx, uid string) (string, error) {
+func session(tx *sql.Tx, uid string, r *http.Request) (string, error) {
 	token := secret()
 	now := time.Now()
 	if _, e := tx.Exec("DELETE FROM sessions WHERE expires<=?", now.Unix()); e != nil {
 		return "", e
 	}
-	_, e := tx.Exec("INSERT INTO sessions VALUES(?,?,?)", digest(token), uid, now.Add(30*24*time.Hour).Unix())
+	if _, e := tx.Exec("INSERT INTO sessions VALUES(?,?,?)", digest(token), uid, now.Unix()+sessionSeconds); e != nil {
+		return "", e
+	}
+	_, e := tx.Exec("INSERT INTO session_devices VALUES(?,lower(hex(randomblob(16))),?,?,?)", digest(token), deviceName(r), now.Unix(), now.Unix())
 	return token, e
 }
 func (a *App) cookie(w http.ResponseWriter, r *http.Request, token string) {
-	age := 30 * 24 * 3600
+	age := sessionSeconds
 	if token == "" {
 		age = -1
 	}
@@ -309,7 +315,7 @@ func (a *App) register(w http.ResponseWriter, r *http.Request) (any, error) {
 				return nil, e
 			}
 		}
-		token, e = session(tx, member.ID)
+		token, e = session(tx, member.ID, r)
 		return member, e
 	})
 	if e == nil {
@@ -370,7 +376,7 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return session(tx, u.ID)
+		return session(tx, u.ID, r)
 	})
 	if e == nil {
 		a.cookie(w, r, v.(string))
@@ -434,7 +440,7 @@ func (a *App) password(w http.ResponseWriter, r *http.Request) (any, error) {
 		if _, e = tx.Exec("DELETE FROM account_recovery WHERE user_id=?", u.ID); e != nil {
 			return nil, e
 		}
-		return session(tx, u.ID)
+		return session(tx, u.ID, r)
 	})
 	if e == nil {
 		a.cookie(w, r, v.(string))
@@ -452,21 +458,38 @@ func (a *App) management(w http.ResponseWriter, r *http.Request) (any, error) {
 	if e := d.Decode(&m); e != nil {
 		return nil, invalid("管理请求格式无效")
 	}
-	if strings.HasPrefix(m.Op, "instance.") || strings.HasPrefix(m.Op, "memory.") || strings.HasPrefix(m.Op, "display.") || strings.HasPrefix(m.Op, "profile.") || strings.HasPrefix(m.Op, "model.") || strings.HasPrefix(m.Op, "token.") || m.Op == "calendar.publish" || m.Op == "calendar.delete" || m.Op == "calendar.trash" || m.Op == "calendar.restore" {
+	devices := strings.HasPrefix(m.Op, "session.")
+	if devices || strings.HasPrefix(m.Op, "instance.") || strings.HasPrefix(m.Op, "memory.") || strings.HasPrefix(m.Op, "display.") || strings.HasPrefix(m.Op, "profile.") || strings.HasPrefix(m.Op, "model.") || strings.HasPrefix(m.Op, "token.") || m.Op == "calendar.publish" || m.Op == "calendar.delete" || m.Op == "calendar.trash" || m.Op == "calendar.restore" {
 		if e := contract.ValidateManagement(raw); e != nil {
 			return nil, invalid("管理操作的参数无效")
 		}
 	}
-	return transaction(r.Context(), a.DB, func(tx *sql.Tx) (any, error) {
+	result, err := transaction(r.Context(), a.DB, func(tx *sql.Tx) (any, error) {
 		s, e := identity(tx, r)
 		if e != nil {
 			return nil, e
+		}
+		if devices {
+			if s.target != "" {
+				return nil, denied
+			}
+			c, err := r.Cookie("timepin_session")
+			if err != nil {
+				return nil, noSession
+			}
+			m.currentDigest = digest(c.Value)
+			m.deviceName = deviceName(r)
 		}
 		if expected := r.Header.Get("X-TimePin-User"); expected != "" && expected != s.user.ID {
 			return nil, problem{409, "账号已切换，请重新打开日历"}
 		}
 		return a.scopedManage(tx, s, m)
 	})
+	if err == nil && m.Op == "session.refresh" {
+		c, _ := r.Cookie("timepin_session")
+		a.cookie(w, r, c.Value)
+	}
+	return result, err
 }
 func (a *App) commands(w http.ResponseWriter, r *http.Request) (any, error) {
 	var raw json.RawMessage

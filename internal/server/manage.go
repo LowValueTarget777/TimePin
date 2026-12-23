@@ -15,6 +15,8 @@ import (
 )
 
 type management struct {
+	currentDigest      []byte
+	deviceName         string
 	BaseVersion        int64  `json:"baseVersion,omitempty"`
 	Text               string `json:"text,omitempty"`
 	Password           string `json:"password,omitempty"`
@@ -56,7 +58,15 @@ func validName(s string) bool {
 }
 func (a *App) manage(tx *sql.Tx, u viewer, m management) (any, error) {
 	// Re-evaluate rights before returning any cached management response.
+	if strings.HasPrefix(m.Op, "session.") && len(m.currentDigest) == 0 {
+		return nil, denied
+	}
 	switch m.Op {
+	case "session.detail":
+		return loginDevices(tx, u.ID, m.currentDigest)
+	case "session.refresh":
+		return renewSession(tx, u.ID, m)
+	case "session.revoke":
 	case "memory.detail":
 		return readPreferences(tx, u.ID)
 	case "memory.update":
@@ -274,6 +284,9 @@ func userID(tx *sql.Tx, name string) (string, error) {
 	return target, e
 }
 func (a *App) doManage(tx *sql.Tx, u viewer, m management) (any, error) {
+	if m.Op == "session.revoke" {
+		return revokeDevices(tx, u.ID, m)
+	}
 	if m.Op == "memory.update" {
 		return setPreferences(tx, u.ID, m)
 	}

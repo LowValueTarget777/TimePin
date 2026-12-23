@@ -142,6 +142,9 @@ cat query.json | ./timepinctl -f - event.query
 |---|---|---|
 | 建个人日历 | `calendar.create` | 成员会话，传 `name,color,operationId`，返回 `id`；建组日历再传 `team` |
 | 分享给同事 | `calendar.invite` → `invite.accept` | 管理者传 `target,role,operationId`；另一成员传收到的 `token` 和自己生成的 `operationId` |
+| 查看登录设备 | `session.detail` | 成员会话。查看 `devices` 中的 `name`、`current` 和时间 |
+| 退出其他登录 | `session.revoke` | 传 `target` 为其他登录的 `id` 或 `*`，并提供唯一 `operationId` |
+| 续期当前登录 | `session.refresh` | 成员会话。收到新期限后沿用原会话 |
 | 查询成员资料与版本 | `profile.detail` | 本人的成员会话，读取 `revision` 后可用 `profile.update` |
 | 建本地副本 | `sync.pull` | `calendarId`；后续附 `cursor`，一页数据与游标一同持久化 |
 | 查运维目录 | `instance.overview`、`instance.directory` | 后台会话，后者传 `{"section":"calendarOwners","offset":0}` |

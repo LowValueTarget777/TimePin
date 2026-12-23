@@ -2,7 +2,7 @@
   "openapi": "3.1.1",
   "info": {
     "title": "TimePin 公共 API",
-    "version": "1.17.0",
+    "version": "1.18.0",
     "description": "实例可将全部 /admin 管理 API 限于局域网直连。连接来源不符时返回 HTTP 403 和 JSON error 字段。个人账号及同步操作沿用各自的认证方式。"
   },
   "servers": [
@@ -620,6 +620,14 @@
                         },
                         "profile": {
                           "$ref": "#/components/schemas/ProfileSummary"
+                        },
+                        "sessionDays": {
+                          "type": "integer",
+                          "const": 90,
+                          "description": "支持按前台活动续期与登录设备管理"
+                        },
+                        "notification": {
+                          "type": "object"
                         }
                       },
                       "required": [
@@ -3439,6 +3447,15 @@
           },
           {
             "$ref": "#/components/schemas/memory_update"
+          },
+          {
+            "$ref": "#/components/schemas/session_detail"
+          },
+          {
+            "$ref": "#/components/schemas/session_refresh"
+          },
+          {
+            "$ref": "#/components/schemas/session_revoke"
           }
         ]
       },
@@ -6923,6 +6940,137 @@
           }
         },
         "additionalProperties": false
+      },
+      "LoginDevice": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "created": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix 秒"
+          },
+          "lastUsed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix 秒"
+          },
+          "expires": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix 秒"
+          },
+          "current": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "created",
+          "lastUsed",
+          "expires",
+          "current"
+        ],
+        "additionalProperties": false
+      },
+      "session_detail": {
+        "type": "object",
+        "properties": {
+          "op": {
+            "const": "session.detail"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "additionalProperties": false,
+        "description": "列出本人有效的登录设备，当前会话排在第一位。仅成员会话。",
+        "x-result": {
+          "type": "object",
+          "properties": {
+            "devices": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/LoginDevice"
+              }
+            }
+          },
+          "required": [
+            "devices"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "session_refresh": {
+        "type": "object",
+        "properties": {
+          "op": {
+            "const": "session.refresh"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "additionalProperties": false,
+        "description": "续期当前有效成员会话至 90 天后，同时刷新 Cookie。仅在前台使用时调用。",
+        "x-result": {
+          "type": "object",
+          "properties": {
+            "expires": {
+              "type": "integer",
+              "format": "int64",
+              "description": "Unix 秒"
+            }
+          },
+          "required": [
+            "expires"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "session_revoke": {
+        "type": "object",
+        "properties": {
+          "op": {
+            "const": "session.revoke"
+          },
+          "operationId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "target": {
+            "type": "string",
+            "pattern": "^([0-9a-f]{32}|\\*)$"
+          }
+        },
+        "required": [
+          "op",
+          "operationId",
+          "target"
+        ],
+        "additionalProperties": false,
+        "description": "退出本人其他登录。target 为设备记录编号，或 * 退出除当前会话外的所有设备。仅成员会话。",
+        "x-result": {
+          "type": "object",
+          "properties": {
+            "revoked": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "revoked"
+          ],
+          "additionalProperties": false
+        }
       }
     }
   }

@@ -16,8 +16,15 @@ Web、脚本与机器人均可使用下列接口。实例根路径提供网页�
 
 | 个人操作（POST /api/v1/manage） | 输入 | 结果 |
 |---|---|---|
+| `session.detail` | 仅传 `op` | 返回 `devices[]`，当前登录排首位，其他按最近使用倒序。每条有随机 `id`、客户端简称 `name`、`current` 和 Unix 秒 `created,lastUsed,expires` |
+| `session.refresh` | 仅传 `op` | 按服务器时间续至 90 天后，返回 `expires` 并刷新同一 Cookie。重复调用只更新该登录的活动时间和期限 |
+| `session.revoke` | `operationId,target` | 传另一条登录记录的 `id` 或 `*` 退出其余所有设备。返回 `revoked` 数量。目标无效、本人当前登录或其他用户的记录返回 404。同一编号重试不会撤销之后建立的会话 |
 | `profile.detail` | 个人登录会话 | 返回资料摘要；设置了头像时另有 `avatar`，值是 JPEG 的标准 Base64 |
 | `profile.update` | `operationId,revision`；传 `displayName` 或 `avatar`，也可同时传 | 返回新摘要。昵称 1–40 个字符。头像要求正方形 JPEG，边长至多 256 像素、文件至多 64 KiB；传空串恢复文字头像。省略字段保留原值。旧版本返回 409，同一操作编号重试复用原回执 |
+
+会话操作要求当前成员 Cookie。后台、日历令牌及内置对话均无权使用。客户端可带 `X-TimePin-User` 校验账号，账号不符返回 409。注册、登录和续期时安卓可发送 `X-TimePin-Android` 机型简称，浏览器由 User-Agent 归类。名称仅作提示，不作为身份依据。每次登录独立计时，多个浏览器标签若共用 Cookie 则共用一条记录。
+
+1.0.3 的个人 `state` 增加 `sessionDays:90`。只在用户实际进入或操作时合并续期。后台同步、`changes`、定时检查和离线操作不延长期限。到期或撤销后续期返回 401，`GET changes` 对无效会话另带 `X-TimePin-Session: invalid`。安卓只在收到该明确失效信号后按退出流程移除共享副本、保留草稿。其他设备可继续使用。原有管理员停用、重置密码及撤销机制不变。
 
 Web、安卓和具有个人会话的 JSON CLI、MCP 可操作本人资料。日历令牌与后台身份不能读取或编辑个人头像。安卓本机保存账号、服务器和最近一次成功读取的资料，离线可查看，重新登录或换号后按当前身份加载。
 
@@ -27,7 +34,7 @@ Web、安卓和具有个人会话的 JSON CLI、MCP 可操作本人资料。日�
 |---|---|---|
 | GET `state` | 当前会话 | 登录后返回 `user{id,name}`、`calendars[{id,name,color,ownerKind,ownerId,role,visible}]`、`groups[{id,name,role}]`。匿名返回 `user:null, firstAccount, canRegister`。持邀请的新用户也可注册 |
 | POST `register` | `name,password`，可选 `invite` | 返回 `{id,name}` 并登录。账号、个人日历、实例 AI 成员授权、邀请授权和会话按同一事务提交。密码至少 10 个字符、至多 256 字节 |
-| POST `login` | `name,password` | 返回 `{id,name}` 并设置 30 天会话 Cookie |
+| POST `login` | `name,password` | 返回 `{id,name}` 并设置 90 天会话 Cookie |
 | POST `logout` | `{}` | 撤销本会话，返回 `{ok:true}` |
 | POST `password` | `old,new` | 检查原密码，撤销该账号所有旧会话，给当前客户端签发新会话，返回 `{ok:true}` |
 | POST `commands` | 一条带 `v:1,calendarId,op` 的日历命令，字段按具体操作填写 | 返回事件契约规定的 `code` 及结果。查询与预览均按本次请求的日历权限执行。[事件命令与错误码](./README.md) |

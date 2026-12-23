@@ -398,19 +398,24 @@ class Sync(private val ctx: Context, private val db: Store, private val a: Accou
         return hidden
     }
 
-    fun all(force: Boolean = true): Boolean = synchronized(syncLock) {
+    fun all(force: Boolean = true, foregroundActivity: Boolean = false): Boolean = synchronized(syncLock) {
         if (Account.read(ctx) != a) return false
         try {
-            val changed = syncAll(force)
+            val changed = syncAll(force, foregroundActivity)
             SyncHealth.record(ctx, a, background = !force)
             changed
         } catch (e: Exception) {
             SyncHealth.record(ctx, a, error = e)
+            // A proxy 401, a failed model call or a timeout must never detach local data.
+            if (e is HttpFailure && e.invalidSession && Account.read(ctx) == a) {
+                logout(ctx, db, a, remote = true)
+                notifyViews()
+            }
             throw e
         }
     }
 
-    private fun syncAll(force: Boolean): Boolean {
+    private fun syncAll(force: Boolean, foregroundActivity: Boolean): Boolean {
         schedule(ctx)
         val revision = try {
             a.api("changes").getString("revision")
@@ -420,6 +425,10 @@ class Sync(private val ctx: Context, private val db: Store, private val a: Accou
         }
         val refresh = force || revision == null || observedAccount != a || observedRevision != revision
         val state = if (refresh) a.api("state") else null
+        if (state != null) canRenew = state.optInt("sessionDays") > 0
+        if (foregroundActivity && canRenew) {
+            a.api("manage", obj("op" to "session.refresh"))
+        }
         val hidden = if (state != null) discover(state) else webHidden
         val pending = sql.pendingBooks().toSet() + sql.materialBooks()
         var changed = false
@@ -462,13 +471,15 @@ class Sync(private val ctx: Context, private val db: Store, private val a: Accou
         }
         private var observedAccount: Account? = null
         private var observedRevision: String? = null
+        private var canRenew = false
         private var webHidden = emptySet<String>()
         private const val PERIODIC = 501
         private const val RETRY = 502
         private const val PERIOD = 60 * 60 * 1000L
 
-        fun logout(ctx: Context, db: Store, a: Account) {
+        fun logout(ctx: Context, db: Store, a: Account, remote: Boolean = false) {
             synchronized(syncLock) {
+                if (Account.read(ctx) != a) return
                 val sync = Sync(ctx, db, a)
                 // A publication without an acknowledgement may be the only copy of the
                 // original local book. Its frozen snapshot is retried by this account.
@@ -478,11 +489,14 @@ class Sync(private val ctx: Context, private val db: Store, private val a: Accou
                         .filter { sync.owned(it) && it.publication.isEmpty() }
                         .map { it.id }
                 for (id in ids) sync.forget(id, "signed_out")
-                runCatching { a.api("logout", JSONObject()) }
+                if (remote) {
+                    ctx.getSharedPreferences("display", Context.MODE_PRIVATE).edit().putBoolean("session-ended", true).apply()
+                } else runCatching { a.api("logout", JSONObject()) }
                 Vault(ctx).set("account", null)
                 AccountProfiles.clear(ctx)
                 observedAccount = null
                 observedRevision = null
+                canRenew = false
                 webHidden = emptySet()
                 val scheduler = ctx.getSystemService(JobScheduler::class.java)
                 scheduler.cancel(PERIODIC)

@@ -133,6 +133,10 @@ internal fun MainActivity.accountPage(): View {
     val options = column().apply { background = shape(panel, 18) }
     body.addView(options, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
     if (a == null) {
+        if (getSharedPreferences("display", android.content.Context.MODE_PRIVATE).getBoolean("session-ended", false)) {
+            options.addView(text("登录已过期或已被远程退出。重新登录原账号后，可在「待提交与冲突」找回草稿。", 14, muted)
+                .apply { setPadding(dp(16), dp(12), dp(16), dp(6)) })
+        }
         val origin = Account.selectedServer(this)
         if (origin.isNotEmpty())
             options.addView(settingRow("更换服务器", R.drawable.ic_server, green) { connectToServer(origin) })
@@ -225,6 +229,7 @@ private fun MainActivity.accountActions(a: Account) {
         val health = SyncHealth.read(this, a)
         option(health.retryLabel(), R.drawable.ic_sync) { syncNow(a) }
         box.addView(text(health.label(), 13, muted))
+        option("登录设备", R.drawable.ic_server) { loginDevices(a) }
         option("重新登录", R.drawable.ic_profile) { authenticationPage(a.endpoint, a) }
         option("待提交与冲突", R.drawable.ic_clock) { pendingScreen() }
         option("退出实例账号", R.drawable.ic_exit) {

@@ -6,6 +6,10 @@
 
 按实际操作查阅内置助手、外部 MCP 和安卓设备接口的覆盖范围，见[自动化能力审查](./automation-coverage.md)。
 
+## 个人登录设备
+
+CLI 与成员 MCP 使用本人的 Cookie 调用 `session.detail`、`session.refresh` 和 `session.revoke`（MCP 将点号替换为下划线）。在 `session.detail` 的 `devices` 中选 `current=false` 的记录，传该记录的 `id` 作为 `target`。可传 `*` 退出其他所有登录。写入使用新的 `operationId`，重试复用原值。定时任务使用限权日历令牌，避免用自动定时续期维持个人登录。内置助手没有账号会话管理工具。
+
 ## 助手操作范围
 
 Web 助手的「操作范围」可切换「所选日历」和「账号管理」。安卓助手还可选择「本机设备」。取消全选会禁止发送日历对话和设备对话。账号管理独立于日历选区，可在没有日历时创建第一本。

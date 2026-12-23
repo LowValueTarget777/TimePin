@@ -235,6 +235,11 @@ def exercise(s, password, model_url, apk):
     call("instance.registration", {"enabled": True})
     owner = call("register", {"name": "owner", "password": password})["id"]
     call("login", {"name": "owner", "password": password})
+    assert call("session.refresh")["expires"] > time.time() + 89 * 86400
+    devices = call("session.detail")["devices"]
+    assert len(devices) == 2 and devices[0]["current"]
+    assert call("session.revoke", {"target": devices[1]["id"]})["revoked"] == 1
+    assert len(call("session.detail")["devices"]) == 1
     cal = call("state")["calendars"][0]["id"]
     code = secrets.token_hex(32)
     call("instance.invite", {"token": code})

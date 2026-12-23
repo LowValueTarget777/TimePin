@@ -75,6 +75,10 @@ uvx --from openapi-spec-validator openapi-spec-validator contract/v1/openapi.jso
 
 改变存储归属、授权边界、离线语义或部署拓扑属于架构修改。先在架构计划中记录变更动机、影响、兼容与迁移办法和验收场景，随后在同一项变更里更新相关图、Mermaid 源码、契约、实现与测试。常规功能直接沿用已有边界。完成前复核用户可见入口、越权与失败路径、重试后状态及本次涉及的性能指标。
 
+## 登录设备与续期验收
+
+成员登录按前台活动续期 90 天，保持后台会话和日历令牌隔离。运行 `go test -count=1 -run 'TestLoginDevices|TestSessionUpgradeAndIdleLimit|TestConsoleOperations' ./internal/server`、`python scripts/verify_web.py --case verify_web_sessions` 和 `python scripts/verify_api_cli.py`。在独立安卓模拟器使用开放注册的回环服务，按下文团组验收步骤运行 `CollaborationTest#testLoginDevices`。核对后台不续期、过期不能恢复、切换账号、批量退出重试、草稿保留与普通网络错误。旧库升级验证现存会话和旧浏览器 Cookie 截止时间。
+
 ## 个人 Web 设置验收
 
 安卓选择服务器与成员认证分别验收。匿名连接只校验实例并保存地址，重开或退出后可从独立页面登录或注册。验收邀请注册、已有日历副本、同账号重新登录和已登录时更换实例的限制。后台成员建号、改名、重设密码及按所有者查看日历，运行 `go test -run 'TestConsoleMemberCredentials|TestConsoleOperations' ./internal/server`。测试成员密码只用于隔离实例。

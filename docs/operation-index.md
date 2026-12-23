@@ -159,6 +159,9 @@ CLI 直接接受第三列的命令名。GET 的路径和查询参数放入同一
 | `notification.save` | `operationId`, `participantsOnly`, `digestTime` | 设置当前账号的参与人过滤及每日摘要时间，空时间表示关闭。 |
 | `profile.detail` | — | 获取本人昵称、登录名及已设置的头像 |
 | `profile.update` | `operationId`, `revision` | 更新本人昵称或头像，返回最新资料摘要 |
+| `session.detail` | — | 列出本人有效的登录设备，当前会话排在第一位。仅成员会话。 |
+| `session.refresh` | — | 续期当前有效成员会话至 90 天后，同时刷新 Cookie。仅在前台使用时调用。 |
+| `session.revoke` | `operationId`, `target` | 退出本人其他登录。target 为设备记录编号，或 * 退出除当前会话外的所有设备。仅成员会话。 |
 
 ### 实例后台
 

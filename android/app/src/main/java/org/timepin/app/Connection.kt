@@ -56,7 +56,7 @@ class Vault(ctx: Context) {
     }
 }
 
-class HttpFailure(val status: Int, msg: String) : Exception(msg)
+class HttpFailure(val status: Int, msg: String, val invalidSession: Boolean = false) : Exception(msg)
 
 fun baseUrl(value: String, calendarServer: Boolean = false): String {
     val s = value.trim().trimEnd('/')
@@ -101,6 +101,11 @@ fun request(
         conn.readTimeout = readTimeoutMs
         conn.setRequestProperty("Accept", if (stream != null) "text/event-stream" else "application/json")
         if (cookie.isNotEmpty()) conn.setRequestProperty("Cookie", cookie)
+        if (calendarServer && (path == "/api/v1/login" || path == "/api/v1/register" ||
+                path == "/api/v1/manage" && input?.optString("op") == "session.refresh")) {
+            val model = android.os.Build.MODEL.filter { it in ' '..'~' }.trim().take(48)
+            conn.setRequestProperty("X-TimePin-Android", model.ifEmpty { "App" })
+        }
         if (bearer.isNotEmpty()) conn.setRequestProperty("Authorization", "Bearer " + bearer)
         if (input != null) {
             conn.requestMethod = "POST"
@@ -111,7 +116,11 @@ fun request(
             conn.outputStream.use { it.write(bytes) }
         }
         val status = conn.responseCode
-        if (status !in 200..299) throw HttpFailure(status, "接口返回 HTTP " + status)
+        if (status !in 200..299) {
+            val invalid = calendarServer && path == "/api/v1/changes" && status == 401 &&
+                conn.getHeaderField("X-TimePin-Session") == "invalid"
+            throw HttpFailure(status, "接口返回 HTTP " + status, invalid)
+        }
         if (stream != null && conn.contentType.orEmpty().startsWith("text/event-stream"))
             return WireReply(conn.inputStream.use { stream.read(it, path.endsWith("/chat/completions")) })
         val bytes =
@@ -192,7 +201,8 @@ data class Account(val origin: String, val user: String, val cookie: String, val
                 error("请先退出当前账号")
             }
             Vault(ctx).set("account", a.json())
-            ctx.getSharedPreferences("display", Context.MODE_PRIVATE).edit().putString("last-url", base).apply()
+            ctx.getSharedPreferences("display", Context.MODE_PRIVATE).edit()
+                .putString("last-url", base).remove("session-ended").apply()
             val loginName = r.body.optString("name", name)
             val profile = r.body.optJSONObject("profile") ?: obj(
                 "loginName" to loginName, "displayName" to loginName,

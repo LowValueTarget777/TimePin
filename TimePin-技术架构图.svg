@@ -18,7 +18,7 @@
 <rect x="821" y="213" width="343" height="72" rx="15" fill="#e2eaf3"/>
 <text x="837" y="243" font-size="20" fill="#334f70" font-weight="650">服务端同步 API</text>
 <text x="837" y="268" font-size="15" fill="#203c38" font-weight="400">事务、版本检查、删除和撤权</text>
-<text x="391" y="242" font-size="16" fill="#203c38" font-weight="400">账号目录 / 增量拉取 / 队列回传</text>
+<text x="391" y="242" font-size="16" fill="#203c38" font-weight="400">前台续期 / 账号目录 / 增量拉取 / 队列回传</text>
 <path d="M382 260H799" fill="none" stroke="#51867d" stroke-width="2" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
 <rect x="36" y="302" width="328" height="72" rx="15" fill="#e4eee6"/>
 <text x="53" y="332" font-size="20" fill="#194d42" font-weight="650">Web / CLI / MCP / CalDAV</text>
@@ -26,7 +26,7 @@
 <rect x="821" y="302" width="343" height="72" rx="15" fill="#e2eaf3"/>
 <text x="837" y="332" font-size="20" fill="#334f70" font-weight="650">服务端命令与自动化规则</text>
 <text x="837" y="357" font-size="15" fill="#203c38" font-weight="400">日程、换班、忙闲、ICS 订阅与通知</text>
-<text x="391" y="331" font-size="16" fill="#203c38" font-weight="400">查询所选日历或提交操作</text>
+<text x="391" y="331" font-size="16" fill="#203c38" font-weight="400">按权限提交操作 · 成员会话续期与撤销</text>
 <path d="M382 349H799" fill="none" stroke="#51867d" stroke-width="2" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
 <rect x="36" y="391" width="328" height="72" rx="15" fill="#e4eee6"/>
 <text x="53" y="421" font-size="20" fill="#194d42" font-weight="650">个人模型与语音转写</text>

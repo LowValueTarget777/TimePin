@@ -227,6 +227,11 @@ class MainActivity : Activity() {
         foregroundSync.start()
     }
 
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        foregroundSync.interacted()
+    }
+
     override fun onStop() {
         foregroundSync.stop()
         calendarImport.stop()

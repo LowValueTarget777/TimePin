@@ -70,6 +70,9 @@ var schemaV16 string
 //go:embed v20.sql
 var schemaV20 string
 
+//go:embed v21.sql
+var schemaV21 string
+
 //go:embed v19.sql
 var schemaV19 string
 
@@ -225,6 +228,11 @@ func Open(path string) (*sql.DB, error) {
 				}
 				fallthrough
 			case 20:
+				if _, e := tx.Exec(schemaV21); e != nil {
+					return nil, e
+				}
+				fallthrough
+			case 21:
 				return nil, purgeArchives(tx)
 			default:
 				return nil, fmt.Errorf("unsupported database version %d", version)

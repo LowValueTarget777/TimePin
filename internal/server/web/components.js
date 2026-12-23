@@ -1,6 +1,8 @@
 import { action, el } from "./ui.js";
 
 const paths = {
+  monitor: "M3 4h18v13H3zM12 17v4m-5 0h10",
+  phone: "M6 2h12v20H6zM10 18h4",
   search: "M16 16l5 5m-3-11a8 8 0 1 1-16 0 8 8 0 0 1 16 0",
   memo: "M5 3h14v12l-6 6H5zM13 21v-6h6M8 7h8m-8 4h6",
   copy: "M8 8h12v13H8zM4 16V3h12",

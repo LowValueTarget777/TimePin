@@ -21,6 +21,7 @@ import {
 } from "./ui.js";
 const calendarRoles = ["reader", "contributor", "editor", "manager"];
 import { undoImports } from "./automation.js";
+import { loginDevices } from "./sessions.js";
 const groupRoles = ["member", "admin"];
 const roleSelect = (names, selected) =>
   select(
@@ -264,6 +265,7 @@ export function account(state, refresh) {
   next.minLength = 10;
   body.append(
     el("p", state.user.name + " · " + state.user.id, "account-detail"),
+    ...(state.sessionDays ? [action("登录设备", () => loginDevices(state.user))] : []),
     form(
       "修改密码",
       async () => {

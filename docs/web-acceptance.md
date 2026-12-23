@@ -24,7 +24,7 @@ python3 scripts/verify_web.py --case verify_web_planner --case verify_web_voice
 
 ## 如何判断结果
 
-正常完成时，1.0.2 的全量运行打印 `Passed 14 browser suites.` 并返回零。遇到失败会显示具体脚本和错误，随后关闭该轮浏览器会话、停止测试实例并清理临时目录。先单独复跑失败用例，修复后重新跑全量。CLI 返回非零、输出 `### Error` 或缺少 `### Result` 均算失败。
+正常完成时，1.0.3 的全量运行打印 `Passed 15 browser suites.` 并返回零。遇到失败会显示具体脚本和错误，随后关闭该轮浏览器会话、停止测试实例并清理临时目录。先单独复跑失败用例，修复后重新跑全量。CLI 返回非零、输出 `### Error` 或缺少 `### Result` 均算失败。
 
 | 脚本名 | 重点检查 |
 |---|---|
@@ -40,6 +40,7 @@ python3 scripts/verify_web.py --case verify_web_planner --case verify_web_voice
 | `verify_web_range` | 拖选实时天数、反向、同日、跨周跨月、夏令时、触控取消、Shift 与 Esc、事件点击及原生拖放 |
 | `verify_web_roster` | 模板、循环排班、工时、实际提醒、同图去重与修订保护 |
 | `verify_web_rules` | 参与与关键词过滤、权限变化、日志翻页、规则提案与接收位置 |
+| `verify_web_sessions` | 两个独立浏览器会话、续期与 Cookie 时限、退出确认与取消、单台和全部其他设备退出、窄屏列表 |
 | `verify_web_settings` | 多宽度、主题、减少动画、回车菜单、流式中止重试、邀请间距与删除交互 |
 | `verify_web_voice` | 可编辑语音草稿、拒绝授权、记忆隔离和清除、模型工具确认、版本冲突与撤销 |
 
